@@ -1,0 +1,25 @@
+# BriefReady Requirements Traceability Matrix
+
+Connects every requirement in `Team_Asterisk.pptx` (primary source of truth) and the Master Prompt to its implementation module(s) and test case(s).
+
+| Req ID | Source (`Team_Asterisk.pptx` / Master Prompt) | Implementation Module(s) | Test / Verification |
+|---|---|---|---|
+| **R-01** | Slide 1, 8, 9 / Sec 5.1: Single-paste input, immutable raw text, sentence IDs & char offsets | `backend/app/pipeline/ingestion.py`, `frontend/src/components/EvidenceHighlighter.tsx` | `test_stage1_ingestion_offsets_and_unicode`, `test_stage1_empty_and_oversized_rejected` |
+| **R-02** | Slide 7, 9, 12 / Sec 5.2: Deterministic lexical/POS ambiguity scan (100% AIC recall, context-aware) | `backend/app/pipeline/nlp_scanner.py` | `test_stage2_context_aware_ambiguity_scan`, `test_50_case_benchmark_safety_and_recall` |
+| **R-03** | Slide 9, 12 / Sec 5.3: 18-slot Freelance Scope Ontology & project-type applicability | `backend/app/pipeline/ontology.py`, `backend/app/pipeline/brief_generator.py` | `test_bakery_demo_never_invents_assumptions` |
+| **R-04** | Slide 12 / Sec 4: Local Ollama (`qwen2.5:7b` / `llama3.1:8b`) JSON-schema extraction + transparent deterministic fallback | `backend/app/pipeline/llm_extractor.py`, `frontend/src/App.tsx` | `test_mocked_ollama_integration_with_verification_gate`, `test_health_and_model_status` |
+| **R-05** | Slide 8, 9, 10 / Sec 5.4: Stage 4 Evidence-Locked Verification Gate (exact quote, offsets, extra details, negation, conditional) | `backend/app/pipeline/verification_gate.py` | `test_stage4_gate_blocks_hallucinated_quote_and_extra_details`, `test_stage4_blocks_negation_and_downgrades_conditional`, `test_validate_endpoint_rejects_hallucinations` |
+| **R-06** | Slide 8, 10 / Sec 6: Tri-State Classification (Confirmed Green, Unclear Amber, Missing Red `[To be confirmed]`) | `frontend/src/components/RequirementsTab.tsx`, `backend/app/models/schemas.py` | `test_bakery_demo_never_invents_assumptions`, `test_50_case_benchmark_safety_and_recall` |
+| **R-07** | Slide 2, 9 / Sec 7: Bidirectional evidence mapping & overlapping span highlighting | `frontend/src/components/EvidenceHighlighter.tsx`, `frontend/src/App.tsx` | Verified in `tsc -b && vite build` & live UI |
+| **R-08** | Slide 10, 15 / Sec 8: Dynamic Scope Readiness Score (0–100) with configurable bands & deduction ledger | `backend/app/pipeline/readiness.py`, `frontend/src/components/ScopeShieldReadinessTab.tsx` | `test_readiness_endpoint_custom_thresholds`, `test_analyze_and_clarify_workflow` |
+| **R-09** | Slide 10 / Sec 9: Contradiction & dependency detector (static+auth, rebuild+legacy DB, scope vs budget/timeline, missing assets) | `backend/app/pipeline/contradictions.py` | `test_50_case_benchmark_safety_and_recall` (100% on synthetic contradiction cases) |
+| **R-10** | Slide 10 / Sec 10: Scope Shield exclusions labelled `Suggested — Requires Client Approval` | `backend/app/pipeline/scope_shield.py`, `frontend/src/components/ScopeShieldReadinessTab.tsx` | `test_bakery_demo_never_invents_assumptions` |
+| **R-11** | Slide 9, 10 / Sec 11–13: 14-section Editable Brief (`User Edited`), Deliverables Checklist CRUD/reorder, Prioritized Questions + `/api/clarify` | `frontend/src/components/BriefEditorTab.tsx`, `DeliverablesTab.tsx`, `QuestionnaireTab.tsx`, `backend/app/main.py` | `test_analyze_and_clarify_workflow` |
+| **R-12** | Slide 12 / Sec 17: Copy Brief/Deliverables/Questions/Item, `.md`, `.json`, Print-friendly view | `frontend/src/utils/exporters.ts`, `frontend/src/index.css` | Verified in `tsc -b && vite build` |
+| **R-13** | Slide 13 / Sec 16: Privacy-first stateless backend, zero DB, prompt-injection guard, XSS-safe rendering, opt-in `localStorage` | `backend/app/main.py`, `ingestion.py`, `frontend/src/App.tsx` | `test_stage1_prompt_injection_isolated`, `test_error_recovery_invalid_inputs` |
+| **R-14** | Slide 14 / Sec 20 + User Upload: Team Asterisk branding (Amuna Raj, Chinmayi D A, Chethan P) + updated logo (`logo-full.jpg`, `logo-mark.png`) | `frontend/public/logo-full.jpg`, `logo-mark.png`, `frontend/src/App.tsx`, `AboutModal.tsx` | Verified in `frontend/dist/` build |
+
+## Specification Contradictions / Environment Notes Resolved
+1. **Python 3.12 vs. Host Python 3.10.11**: `Team_Asterisk.pptx` Slide 12 specifies Python 3.12, while the build host has a broken `python3.12.exe` shim and working Python `3.10.11`. Code uses Python `3.10+`-compatible syntax so it runs on both 3.10 and 3.12.
+2. **spaCy SSL Proxy Blocker**: `pip install spacy` encountered an upstream corporate/proxy self-signed certificate (`SSLCertVerificationError`). `ingestion.py` and `nlp_scanner.py` attempt `spacy.load("en_core_web_sm")` first and fall back gracefully to `deterministic_pos_lexical_engine`, transparently reporting which NLP engine ran.
+3. **Updated Brand Logo**: User uploaded `media_1796900290725_b4d1e2a3.jpg` and requested using the updated logo; integrated into `frontend/public/logo-full.jpg`, `logo-mark.png`, and `favicon.png` alongside the **BriefReady — By Team Asterisk** product name from `Team_Asterisk.pptx`.

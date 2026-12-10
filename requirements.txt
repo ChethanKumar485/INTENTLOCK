@@ -1,0 +1,6 @@
+# Lean Python dependencies for Vercel Serverless Function (api/index.py)
+# Keeps unzipped serverless bundle well below Vercel's 250 MB limit.
+fastapi>=0.115.0,<1.0.0
+pydantic>=2.9.0,<3.0.0
+httpx>=0.27.0,<1.0.0
+python-dotenv>=1.0.1,<2.0.0

@@ -1,0 +1,16 @@
+# Exclude local dev artifacts, tests, slides, and caches from Vercel deployment bundle
+.git
+.pytest_cache
+__pycache__
+*.pyc
+frontend/node_modules
+frontend/.vite
+backend/tests
+backend/evaluation
+docs
+scripts
+*.pptx
+*.pdf
+.env
+.env.*
+!.env.example
