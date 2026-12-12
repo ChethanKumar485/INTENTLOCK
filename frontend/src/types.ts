@@ -230,6 +230,25 @@ export interface EmailProvidersResponse {
   encryption_ready: boolean;
   database_mode: 'sqlite' | 'postgresql';
   database_ephemeral: boolean;
+  system_status?: {
+    encryption: {
+      configured: boolean;
+      source: string;
+      algorithm: string;
+      key_fingerprint?: string | null;
+      previous_keys_configured?: number;
+      session_secret_configured?: boolean;
+      error?: string | null;
+    };
+    database: {
+      dialect: 'sqlite' | 'postgresql';
+      connected: boolean;
+      persistent: boolean;
+      ephemeral: boolean;
+      source_env_var?: string | null;
+      error?: string | null;
+    };
+  };
   confidence_threshold: number;
   providers: EmailProviderStatus[];
 }

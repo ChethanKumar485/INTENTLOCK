@@ -98,6 +98,7 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
   const [syncingAccountId, setSyncingAccountId] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [showSetupGuide, setShowSetupGuide] = useState(false);
+  const [autoCheckedSetup, setAutoCheckedSetup] = useState(false);
 
   const refreshAll = useCallback(async () => {
     setErrorBanner(null);
@@ -107,7 +108,20 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
         apiFetch('/api/email/dashboard'),
         apiFetch('/api/projects'),
       ]);
-      if (pRes.ok) setProvidersInfo(await pRes.json());
+      if (pRes.ok) {
+        const pData: EmailProvidersResponse = await pRes.json();
+        setProvidersInfo(pData);
+        if (!autoCheckedSetup) {
+          setAutoCheckedSetup(true);
+          const dbBroken = pData.system_status?.database ? !pData.system_status.database.connected : false;
+          const anyUnready =
+            !pData.encryption_ready ||
+            pData.database_ephemeral ||
+            dbBroken ||
+            pData.providers.some((x) => !x.configured);
+          if (anyUnready) setShowSetupGuide(true);
+        }
+      }
       if (dRes.ok) setDashboard(await dRes.json());
       if (prRes.ok) {
         const pd = await prRes.json();
@@ -360,13 +374,29 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
         </div>
       )}
 
-      {providersInfo?.database_ephemeral && (
-        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-300 flex flex-wrap items-center justify-between gap-2">
+      {providersInfo && (!providersInfo.system_status?.database?.connected || providersInfo.database_ephemeral || !providersInfo.encryption_ready) && (
+        <div
+          className={`rounded-xl border px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+            providersInfo.system_status?.database && !providersInfo.system_status.database.connected
+              ? 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300'
+              : 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+          }`}
+        >
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 shrink-0" />
             <span>
-              <strong>Serverless Ephemeral SQLite Mode:</strong> Set <code className="font-mono">DATABASE_URL</code> (PostgreSQL) &amp;{' '}
-              <code className="font-mono">INTENTLOCK_ENCRYPTION_KEY</code> in Vercel Environment Variables for durable persistence across cold starts.
+              {providersInfo.system_status?.database && !providersInfo.system_status.database.connected ? (
+                <>
+                  <strong>Database Connection Error:</strong> {providersInfo.system_status.database.error}
+                </>
+              ) : (
+                <>
+                  <strong>Production Setup Needed:</strong>{' '}
+                  {!providersInfo.encryption_ready && 'INTENTLOCK_ENCRYPTION_KEY is missing. '}
+                  {providersInfo.database_ephemeral &&
+                    'DATABASE_URL is missing (running in Ephemeral /tmp SQLite mode — data resets on cold starts). '}
+                </>
+              )}
             </span>
           </div>
         </div>
@@ -438,31 +468,71 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
         </div>
 
         {showSetupGuide && providersInfo && (
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-navy-950 p-3.5 text-xs space-y-2.5">
-            <div className="flex flex-wrap items-center gap-2 font-semibold">
-              <span>Server Security &amp; OAuth Configuration Status</span>
-              <span
-                className={`font-mono text-[11px] px-2 py-0.5 rounded ${
-                  providersInfo.encryption_ready ? 'bg-emerald-500/15 text-emerald-500' : 'bg-red-500/15 text-red-400'
-                }`}
-              >
-                Encryption: {providersInfo.encryption_ready ? 'AES-256-GCM Ready' : 'Missing INTENTLOCK_ENCRYPTION_KEY'}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-navy-950 p-3.5 text-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">Live System, Encryption &amp; OAuth Configuration Status</span>
+              <span className="font-mono text-[11px] text-slate-500">
+                Session: {providersInfo.session_initialized ? 'Active (HttpOnly)' : 'Blocked by DB error'}
               </span>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {/* Encryption */}
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-2.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">AES-256-GCM Encryption</span>
+                  <span className={`font-mono text-[10px] px-1.5 py-0.5 rounded ${providersInfo.encryption_ready ? 'bg-emerald-500/15 text-emerald-500' : 'bg-red-500/15 text-red-400'}`}>
+                    {providersInfo.encryption_ready ? 'Ready' : 'Missing Key'}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-500 font-mono">
+                  {providersInfo.system_status?.encryption.key_fingerprint
+                    ? `Key ID: ${providersInfo.system_status.encryption.key_fingerprint} (${providersInfo.system_status.encryption.source})`
+                    : providersInfo.system_status?.encryption.error || 'Set INTENTLOCK_ENCRYPTION_KEY'}
+                </div>
+              </div>
+
+              {/* Database */}
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-2.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">Database Persistence</span>
+                  <span
+                    className={`font-mono text-[10px] px-1.5 py-0.5 rounded ${
+                      providersInfo.system_status?.database?.connected && !providersInfo.database_ephemeral
+                        ? 'bg-emerald-500/15 text-emerald-500'
+                        : providersInfo.system_status?.database && !providersInfo.system_status.database.connected
+                        ? 'bg-red-500/15 text-red-400'
+                        : 'bg-amber-500/15 text-amber-400'
+                    }`}
+                  >
+                    {providersInfo.system_status?.database && !providersInfo.system_status.database.connected
+                      ? 'Error'
+                      : providersInfo.database_ephemeral
+                      ? 'Ephemeral SQLite'
+                      : providersInfo.database_mode === 'postgresql'
+                      ? 'PostgreSQL'
+                      : 'SQLite Local'}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-500 font-mono break-words">
+                  {providersInfo.system_status?.database?.error ||
+                    `Connected via ${providersInfo.system_status?.database?.source_env_var || providersInfo.database_mode}`}
+                </div>
+              </div>
+
+              {/* Gmail & Outlook OAuth */}
               {providersInfo.providers.map((p) => (
-                <div key={p.provider} className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 space-y-1">
+                <div key={p.provider} className="rounded-lg border border-slate-200 dark:border-slate-800 p-2.5 space-y-1">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold">{p.display_name}</span>
-                    <span className={`font-mono text-[11px] ${p.configured ? 'text-emerald-500' : 'text-amber-400'}`}>
-                      {p.configured ? 'Configured' : 'Needs Env Vars'}
+                    <span className="font-semibold">{p.provider === 'google' ? 'Google Gmail' : 'Microsoft Outlook'}</span>
+                    <span className={`font-mono text-[10px] px-1.5 py-0.5 rounded ${p.configured ? 'bg-emerald-500/15 text-emerald-500' : 'bg-amber-500/15 text-amber-400'}`}>
+                      {p.configured ? 'Configured' : 'Missing Vars'}
                     </span>
                   </div>
-                  <div className="text-[11px] text-slate-500 font-mono break-all">Redirect URI: {p.redirect_uri}</div>
-                  <div className="text-[11px] text-slate-500">Minimal Scopes: {p.scopes.join(', ')}</div>
+                  <div className="text-[10px] text-slate-500 font-mono break-all">URI: {p.redirect_uri}</div>
                   {!p.configured && (
-                    <div className="text-[11px] text-amber-600 dark:text-amber-300 font-mono">
-                      Missing: {p.missing_env_vars.join(', ')}
+                    <div className="text-[10px] text-amber-600 dark:text-amber-300 font-mono">
+                      Need: {p.missing_env_vars.join(', ')}
                     </div>
                   )}
                 </div>

@@ -5,11 +5,28 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List
+from typing import List, Tuple
+
+from dotenv import load_dotenv
+
+_DB_ENV_CANDIDATES: Tuple[str, ...] = (
+    "DATABASE_URL",
+    "POSTGRES_URL",
+    "POSTGRES_PRISMA_URL",
+    "DATABASE_URL_UNPOOLED",
+    "POSTGRES_URL_NON_POOLING",
+)
 
 
 def _is_production_env() -> bool:
     return bool(os.getenv("VERCEL") or os.getenv("VERCEL_ENV") or os.getenv("ENVIRONMENT") == "production")
+
+
+# Load local .env file outside production without overriding already-set OS variables
+if not _is_production_env():
+    _ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
+    if _ROOT_ENV.exists():
+        load_dotenv(_ROOT_ENV, override=False)
 
 
 def _resolve_sqlite_path() -> str:
@@ -21,8 +38,18 @@ def _resolve_sqlite_path() -> str:
     return str(Path(__file__).resolve().parents[2] / "data" / "intentlock.db")
 
 
+def resolve_database_config() -> Tuple[str, str]:
+    """Return (database_url, source_env_var_name) checking all standard Postgres URL env vars."""
+    for var in _DB_ENV_CANDIDATES:
+        val = os.getenv(var, "").strip()
+        if val:
+            return val, var
+    return "", ""
+
+
 def _resolve_database_url() -> str:
-    return (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or "").strip()
+    url, _ = resolve_database_config()
+    return url
 
 
 def _resolve_ollama_url() -> str:
@@ -90,6 +117,9 @@ class Settings:
     database_url: str = field(default_factory=_resolve_database_url)
     sqlite_path: str = field(default_factory=_resolve_sqlite_path)
     encryption_key: str = field(default_factory=lambda: os.getenv("INTENTLOCK_ENCRYPTION_KEY", "").strip())
+    previous_encryption_keys: str = field(
+        default_factory=lambda: os.getenv("INTENTLOCK_PREVIOUS_ENCRYPTION_KEYS", "").strip()
+    )
     session_secret: str = field(default_factory=lambda: os.getenv("INTENTLOCK_SESSION_SECRET", "").strip())
     google_client_id: str = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_ID", "").strip())
     google_client_secret: str = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_SECRET", "").strip())

@@ -9,9 +9,9 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Sequence
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
-from app.config import settings
+from app.config import resolve_database_config, settings
 
 
 class DuplicateRecordError(Exception):
@@ -94,11 +94,27 @@ class TransactionHandle:
 class DatabaseManager:
     """Thread-safe ACID database manager supporting SQLite and PostgreSQL (`pg8000`)."""
 
-    def __init__(self, database_url: Optional[str] = None, sqlite_path: Optional[str] = None) -> None:
-        raw_url = (database_url if database_url is not None else settings.database_url).strip()
+    def __init__(
+        self,
+        database_url: Optional[str] = None,
+        sqlite_path: Optional[str] = None,
+        source_env_var: str = "",
+    ) -> None:
+        if database_url is not None:
+            raw_url = database_url.strip()
+            env_name = source_env_var or ("custom_arg" if raw_url else "")
+        else:
+            raw_url, env_name = resolve_database_config()
+            if not raw_url and settings.database_url:
+                raw_url = settings.database_url.strip()
         self.database_url = raw_url
+        self.source_env_var = env_name
         self.sqlite_path = sqlite_path if sqlite_path is not None else settings.sqlite_path
-        self.dialect = "postgres" if raw_url.startswith(("postgres://", "postgresql://")) else "sqlite"
+        self.dialect = (
+            "postgres"
+            if raw_url.startswith(("postgres://", "postgresql://", "postgresql+"))
+            else "sqlite"
+        )
         self.is_ephemeral = self.dialect == "sqlite" and (
             self.sqlite_path.startswith("/tmp") or settings.is_production
         )
@@ -121,21 +137,48 @@ class DatabaseManager:
     def _connect_postgres(self) -> Any:
         import pg8000.dbapi  # type: ignore
 
-        parsed = urlparse(self.database_url)
+        norm_url = self.database_url
+        if norm_url.startswith("postgresql+"):
+            norm_url = "postgresql://" + norm_url.split("://", 1)[1]
+        parsed = urlparse(norm_url)
         ssl_ctx = None
-        if "sslmode=disable" not in self.database_url:
+        if "sslmode=disable" not in norm_url.lower():
             ssl_ctx = ssl.create_default_context()
         port = parsed.port or 5432
         conn = pg8000.dbapi.connect(
-            user=parsed.username or "postgres",
-            password=parsed.password or "",
+            user=unquote(parsed.username or "postgres"),
+            password=unquote(parsed.password or ""),
             host=parsed.hostname or "localhost",
             port=port,
-            database=(parsed.path or "/postgres").lstrip("/") or "postgres",
+            database=unquote((parsed.path or "/postgres").lstrip("/")) or "postgres",
             ssl_context=ssl_ctx,
+            timeout=10,
         )
         conn.autocommit = False
         return conn
+
+    def status_report(self) -> Dict[str, Any]:
+        """Verify live DB connectivity without raising exceptions or exposing secrets."""
+        try:
+            with self.read() as tx:
+                tx.fetchone("SELECT 1 AS ok")
+            return {
+                "dialect": "postgresql" if self.dialect == "postgres" else "sqlite",
+                "connected": True,
+                "persistent": not self.is_ephemeral,
+                "ephemeral": self.is_ephemeral,
+                "source_env_var": self.source_env_var or ("sqlite_path" if self.dialect == "sqlite" else None),
+                "error": None if not self.is_ephemeral else "DATABASE_URL is missing; Vercel serverless uses ephemeral /tmp/intentlock.db.",
+            }
+        except Exception as exc:
+            return {
+                "dialect": "postgresql" if self.dialect == "postgres" else "sqlite",
+                "connected": False,
+                "persistent": False,
+                "ephemeral": self.is_ephemeral,
+                "source_env_var": self.source_env_var or None,
+                "error": f"{type(exc).__name__}: {exc}",
+            }
 
     def _connect(self) -> Any:
         if self.dialect == "postgres":
@@ -192,17 +235,18 @@ def get_db(force_reinit: bool = False) -> DatabaseManager:
     """Return process-wide DatabaseManager singleton, initializing schema idempotently."""
     global _db_instance
     with _singleton_lock:
-        env_url = (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or "").strip()
+        env_url, env_var = resolve_database_config()
         env_sqlite = os.getenv("INTENTLOCK_DB_PATH", "").strip()
         if (
             _db_instance is None
             or force_reinit
-            or (env_url and env_url != _db_instance.database_url)
+            or (env_url != _db_instance.database_url and (env_url or not force_reinit))
             or (env_sqlite and env_sqlite != _db_instance.sqlite_path)
         ):
             _db_instance = DatabaseManager(
-                database_url=env_url or settings.database_url,
+                database_url=env_url if env_url else "",
                 sqlite_path=env_sqlite or settings.sqlite_path,
+                source_env_var=env_var,
             )
         _db_instance.ensure_initialized()
         return _db_instance

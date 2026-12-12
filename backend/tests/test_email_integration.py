@@ -81,7 +81,7 @@ def test_1_aes_encryption_and_oauth_pkce_expired_token_refresh(tmp_path: Path, m
 
     # Token & email body encryption
     ct = encrypt_secret("ya29.secret_oauth_token")
-    assert ct.startswith("enc:v1:")
+    assert ct.startswith("enc:v2:")
     assert "ya29.secret_oauth_token" not in ct
     assert decrypt_secret(ct) == "ya29.secret_oauth_token"
 
@@ -579,3 +579,57 @@ def test_7_malicious_html_prompt_injection_and_ai_classification_fallback(tmp_pa
         cls = asyncio.run(classify_email(vague_email, prefer_llm=True))
     assert cls.needs_manual_review is True
     assert cls.confidence < 0.72
+
+
+def test_8_key_rotation_postgres_diagnostics_and_proxy_redirect(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Covers: Safe encryption-key rotation without losing tokens, missing-key graceful fallback, Postgres SQL/diagnostics, and proxy redirect_uri."""
+    from app.db.database import _translate_sql
+    from app.email.security import SecretDecryptionError, encryption_status_report
+
+    old_key = "old-32-byte-secret-key-before-rotation!!"
+    new_key = "new-32-byte-secret-key-after-rotation!!!"
+    monkeypatch.setenv("INTENTLOCK_DB_PATH", str(tmp_path / "rotate.db"))
+    monkeypatch.setenv("INTENTLOCK_ENCRYPTION_KEY", old_key)
+    monkeypatch.delenv("INTENTLOCK_PREVIOUS_ENCRYPTION_KEYS", raising=False)
+    get_db(force_reinit=True)
+    repo = WorkspaceRepository(get_db())
+    _, uid = repo.create_session()
+    acc = repo.upsert_email_account(
+        user_id=uid,
+        provider="google",
+        email_address="rotate@studio.com",
+        display_name="Rotate",
+        scopes=["https://www.googleapis.com/auth/gmail.readonly"],
+        access_token="tok-before-rotate",
+        refresh_token="ref-before-rotate",
+        token_expires_at="2099-01-01T00:00:00+00:00",
+    )
+
+    # Rotate active key while keeping old_key in INTENTLOCK_PREVIOUS_ENCRYPTION_KEYS -> decrypts & upgrades silently!
+    monkeypatch.setenv("INTENTLOCK_ENCRYPTION_KEY", new_key)
+    monkeypatch.setenv("INTENTLOCK_PREVIOUS_ENCRYPTION_KEYS", old_key)
+    loaded = repo.get_email_account(uid, acc["id"], include_secrets=True)
+    assert loaded is not None and loaded["access_token"] == "tok-before-rotate"
+    # Verify persisted row was transparently re-encrypted under new_key even after removing old_key!
+    monkeypatch.delenv("INTENTLOCK_PREVIOUS_ENCRYPTION_KEYS", raising=False)
+    loaded_reenc = repo.get_email_account(uid, acc["id"], include_secrets=True)
+    assert loaded_reenc is not None and loaded_reenc["access_token"] == "tok-before-rotate"
+
+    # Unrecoverable mismatch marks status='expired' gracefully instead of corrupting DB or crashing delete
+    monkeypatch.setenv("INTENTLOCK_ENCRYPTION_KEY", "unrelated-completely-different-key-1234")
+    with pytest.raises(SecretDecryptionError):
+        repo.get_email_account(uid, acc["id"], include_secrets=True)
+    assert repo.get_email_account(uid, acc["id"])["status"] == "expired"
+    assert repo.delete_account_and_data(uid, acc["id"]) is not None
+
+    # PostgreSQL placeholder translation & proxy-aware redirect_uri + system_status diagnostics
+    assert _translate_sql("SELECT * FROM x WHERE a = ? AND b != '?'", "postgres") == "SELECT * FROM x WHERE a = %s AND b != '?'"
+    monkeypatch.setenv("INTENTLOCK_ENCRYPTION_KEY", new_key)
+    client = TestClient(app)
+    r = client.get("/api/email/providers", headers={"x-forwarded-host": "intentlock-ebon.vercel.app", "x-forwarded-proto": "https"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["encryption_ready"] is True
+    assert body["system_status"]["database"]["connected"] is True
+    assert body["providers"][0]["redirect_uri"].startswith("https://intentlock-ebon.vercel.app/api/email/oauth/callback/")
+    assert encryption_status_report()["configured"] is True

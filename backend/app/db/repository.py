@@ -10,7 +10,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.db.database import DatabaseManager, DuplicateRecordError, TransactionHandle, get_db
-from app.email.security import decrypt_secret, encrypt_secret, hash_session_token
+from app.email.security import (
+    SecretDecryptionError,
+    decrypt_secret,
+    encrypt_secret,
+    hash_session_token,
+    needs_re_encryption,
+)
 
 
 def utcnow_iso() -> str:
@@ -197,8 +203,30 @@ class WorkspaceRepository:
             return None
         pub = self._public_account_row(row)
         if include_secrets:
-            pub["access_token"] = decrypt_secret(row["access_token_enc"])
-            pub["refresh_token"] = decrypt_secret(row["refresh_token_enc"]) if row["refresh_token_enc"] else ""
+            try:
+                access_tok = decrypt_secret(row["access_token_enc"])
+                refresh_tok = decrypt_secret(row["refresh_token_enc"]) if row["refresh_token_enc"] else ""
+            except SecretDecryptionError as exc:
+                self.update_account_status(
+                    user_id,
+                    account_id,
+                    "expired",
+                    f"Stored OAuth token could not be decrypted with the active encryption key: {exc}",
+                )
+                raise
+            # Automatically re-encrypt legacy enc:v1 or rotated-key secrets under active primary key
+            if needs_re_encryption(row["access_token_enc"]) or (
+                row["refresh_token_enc"] and needs_re_encryption(row["refresh_token_enc"])
+            ):
+                self.update_account_tokens(
+                    user_id=user_id,
+                    account_id=account_id,
+                    access_token=access_tok,
+                    refresh_token=refresh_tok or None,
+                    token_expires_at=row.get("token_expires_at") or utcnow_iso(),
+                )
+            pub["access_token"] = access_tok
+            pub["refresh_token"] = refresh_tok
         return pub
 
     def update_account_tokens(
@@ -259,7 +287,10 @@ class WorkspaceRepository:
             )
             if not row:
                 return None
-            access_token = decrypt_secret(row["access_token_enc"]) if row["access_token_enc"] else ""
+            try:
+                access_token = decrypt_secret(row["access_token_enc"]) if row["access_token_enc"] else ""
+            except SecretDecryptionError:
+                access_token = ""
             # Cascade deletes synced_emails, email_threads, sync_jobs, failed_email_jobs
             tx.execute("DELETE FROM email_accounts WHERE id = ? AND user_id = ?", (account_id, user_id))
             self._write_audit_tx(
@@ -348,22 +379,22 @@ class WorkspaceRepository:
     ) -> bool:
         """Duplicate detection by provider ID, RFC Message-ID, or SHA-256 content signature."""
         with self.db.read() as tx:
-            row = tx.fetchone(
-                "SELECT id, processing_status FROM synced_emails "
-                "WHERE user_id = ? AND account_id = ? AND ("
-                "  provider_message_id = ? "
-                "  OR (? != '' AND internet_message_id = ?) "
-                "  OR content_sha256 = ?"
-                ") AND processing_status IN ('processed', 'ignored')",
-                (
-                    user_id,
-                    account_id,
-                    provider_message_id,
-                    internet_message_id,
-                    internet_message_id,
-                    content_sha256,
-                ),
-            )
+            if internet_message_id.strip():
+                row = tx.fetchone(
+                    "SELECT id, processing_status FROM synced_emails "
+                    "WHERE user_id = ? AND account_id = ? AND ("
+                    "  provider_message_id = ? OR internet_message_id = ? OR content_sha256 = ?"
+                    ") AND processing_status IN ('processed', 'ignored')",
+                    (user_id, account_id, provider_message_id, internet_message_id, content_sha256),
+                )
+            else:
+                row = tx.fetchone(
+                    "SELECT id, processing_status FROM synced_emails "
+                    "WHERE user_id = ? AND account_id = ? AND ("
+                    "  provider_message_id = ? OR content_sha256 = ?"
+                    ") AND processing_status IN ('processed', 'ignored')",
+                    (user_id, account_id, provider_message_id, content_sha256),
+                )
             return row is not None
 
     def get_thread_project_link(self, user_id: str, account_id: str, provider_thread_id: str) -> Optional[str]:
@@ -421,17 +452,21 @@ class WorkspaceRepository:
         with self.db.transaction() as tx:
             # Upsert email thread inside the same transaction
             thread_row = tx.fetchone(
-                "SELECT id, matched_project_id FROM email_threads WHERE account_id = ? AND provider_thread_id = ? AND user_id = ?",
+                "SELECT id, matched_project_id, match_status FROM email_threads WHERE account_id = ? AND provider_thread_id = ? AND user_id = ?",
                 (account_id, provider_thread_id, user_id),
             )
             if thread_row:
                 thread_row_id = thread_row["id"]
+                next_proj_id = thread_row["matched_project_id"] or matched_project_id
+                next_match_status = (
+                    match_status
+                    if (thread_row["matched_project_id"] is None and matched_project_id is not None)
+                    else thread_row.get("match_status", match_status)
+                )
                 tx.execute(
-                    "UPDATE email_threads SET last_message_at = ?, "
-                    "matched_project_id = COALESCE(matched_project_id, ?), "
-                    "match_status = CASE WHEN matched_project_id IS NULL AND ? IS NOT NULL THEN ? ELSE match_status END "
+                    "UPDATE email_threads SET last_message_at = ?, matched_project_id = ?, match_status = ? "
                     "WHERE id = ? AND user_id = ?",
-                    (sent_at, matched_project_id, matched_project_id, match_status, thread_row_id, user_id),
+                    (sent_at, next_proj_id, next_match_status, thread_row_id, user_id),
                 )
             else:
                 thread_row_id = _new_id("thr")
@@ -698,7 +733,16 @@ class WorkspaceRepository:
             "processed_at": row["processed_at"],
         }
         if include_body:
-            item["sanitized_body_text"] = decrypt_secret(row["sanitized_body_enc"]) if row.get("sanitized_body_enc") else ""
+            if row.get("sanitized_body_enc"):
+                try:
+                    item["sanitized_body_text"] = decrypt_secret(row["sanitized_body_enc"])
+                except SecretDecryptionError:
+                    item["sanitized_body_text"] = (
+                        "[Encrypted email body could not be decrypted after INTENTLOCK_ENCRYPTION_KEY change. "
+                        "Restore prior key in INTENTLOCK_PREVIOUS_ENCRYPTION_KEYS to read historical text.]"
+                    )
+            else:
+                item["sanitized_body_text"] = ""
             item["analysis"] = json.loads(row.get("analysis_json") or "{}")
         return item
 

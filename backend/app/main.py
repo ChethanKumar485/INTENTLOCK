@@ -92,7 +92,15 @@ async def security_and_rate_limit(request: Request, call_next: Any) -> Any:
 
 @app.get("/api/health")
 async def health() -> Dict[str, Any]:
-    """Liveness and privacy-mode check."""
+    """Liveness and privacy-mode check plus Email Sync subsystem readiness."""
+    from app.db.database import get_db
+    from app.email.security import encryption_status_report
+
+    try:
+        db_status = get_db().status_report()
+    except Exception as exc:
+        db_status = {"dialect": "unknown", "connected": False, "persistent": False, "error": str(exc)}
+
     return {
         "status": "ok",
         "service": settings.app_name,
@@ -102,6 +110,10 @@ async def health() -> Dict[str, Any]:
         "persistent_db": False,
         "max_input_chars": settings.max_input_chars,
         "environment": "production" if settings.is_production else "development",
+        "email_sync": {
+            "database": db_status,
+            "encryption": encryption_status_report(),
+        },
     }
 
 

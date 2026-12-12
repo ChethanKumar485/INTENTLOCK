@@ -11,7 +11,7 @@ import secrets
 from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import List, Tuple
+from typing import Any, Dict, List, Tuple
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -22,7 +22,33 @@ class EncryptionConfigurationError(RuntimeError):
     """Raised when production encryption key is missing or invalid."""
 
 
+class SecretDecryptionError(ValueError):
+    """Raised when stored ciphertext cannot be decrypted under active or rotated keys."""
+
+
 _LOCAL_DEV_KEY_CACHE: bytes | None = None
+
+
+def _derive_32_byte_key(raw_key: str) -> bytes:
+    """Decode base64/hex 32-byte key or deterministically derive 256-bit key via SHA-256."""
+    cleaned = raw_key.strip()
+    # 64-character hex string -> exact 32 bytes
+    if len(cleaned) == 64 and re.fullmatch(r"[0-9a-fA-F]{64}", cleaned):
+        return bytes.fromhex(cleaned)
+    # 32-byte URL-safe or standard base64
+    try:
+        padded = cleaned + "=" * (-len(cleaned) % 4)
+        decoded = base64.urlsafe_b64decode(padded.encode("ascii"))
+        if len(decoded) == 32:
+            return decoded
+    except Exception:
+        pass
+    return hashlib.sha256(cleaned.encode("utf-8")).digest()
+
+
+def _key_fingerprint(key_bytes: bytes) -> str:
+    """Non-secret 8-char fingerprint identifying which AES key encrypted an envelope."""
+    return hashlib.sha256(b"fp:" + key_bytes).hexdigest()[:8]
 
 
 def _get_local_dev_key() -> bytes:
@@ -34,35 +60,33 @@ def _get_local_dev_key() -> bytes:
     if key_path.exists():
         raw = key_path.read_text(encoding="utf-8").strip()
         if raw:
-            _LOCAL_DEV_KEY_CACHE = hashlib.sha256(raw.encode("utf-8")).digest()
+            _LOCAL_DEV_KEY_CACHE = _derive_32_byte_key(raw)
             return _LOCAL_DEV_KEY_CACHE
     generated = secrets.token_urlsafe(48)
     try:
         key_path.write_text(generated, encoding="utf-8")
     except OSError:
         pass
-    _LOCAL_DEV_KEY_CACHE = hashlib.sha256(generated.encode("utf-8")).digest()
+    _LOCAL_DEV_KEY_CACHE = _derive_32_byte_key(generated)
     return _LOCAL_DEV_KEY_CACHE
 
 
 def is_encryption_configured() -> bool:
-    """True when an explicit encryption key is configured or local dev keystore is active."""
-    env_key = os.getenv("INTENTLOCK_ENCRYPTION_KEY", "").strip() or settings.encryption_key
+    """True when an explicit strong encryption key is configured or local dev keystore is active."""
+    env_key = (os.getenv("INTENTLOCK_ENCRYPTION_KEY", "").strip() or settings.encryption_key).strip()
     if env_key:
-        return True
+        return len(env_key) >= 16 or not settings.is_production
     return not settings.is_production
 
 
 def _resolve_aes_key() -> bytes:
     env_key = (os.getenv("INTENTLOCK_ENCRYPTION_KEY", "").strip() or settings.encryption_key).strip()
     if env_key:
-        try:
-            decoded = base64.urlsafe_b64decode(env_key.encode("utf-8"))
-            if len(decoded) == 32:
-                return decoded
-        except Exception:
-            pass
-        return hashlib.sha256(env_key.encode("utf-8")).digest()
+        if settings.is_production and len(env_key) < 16:
+            raise EncryptionConfigurationError(
+                "INTENTLOCK_ENCRYPTION_KEY is too short; provide at least 32 random bytes (base64/hex)."
+            )
+        return _derive_32_byte_key(env_key)
     if settings.is_production:
         raise EncryptionConfigurationError(
             "INTENTLOCK_ENCRYPTION_KEY must be set in production to encrypt OAuth tokens and email content."
@@ -70,30 +94,134 @@ def _resolve_aes_key() -> bytes:
     return _get_local_dev_key()
 
 
+def _resolve_decryption_ring() -> List[bytes]:
+    """Return ordered list [active_key, *previous_rotation_keys] for seamless key rotation."""
+    active = _resolve_aes_key()
+    ring: List[bytes] = [active]
+    raw_prev = (os.getenv("INTENTLOCK_PREVIOUS_ENCRYPTION_KEYS", "").strip() or settings.previous_encryption_keys).strip()
+    if raw_prev:
+        for candidate in raw_prev.split(","):
+            c = candidate.strip()
+            if not c:
+                continue
+            k = _derive_32_byte_key(c)
+            if k not in ring:
+                ring.append(k)
+    return ring
+
+
+def encryption_status_report() -> Dict[str, Any]:
+    """Return non-secret encryption readiness and key rotation status for dashboard diagnostics."""
+    env_key = (os.getenv("INTENTLOCK_ENCRYPTION_KEY", "").strip() or settings.encryption_key).strip()
+    prev_raw = (os.getenv("INTENTLOCK_PREVIOUS_ENCRYPTION_KEYS", "").strip() or settings.previous_encryption_keys).strip()
+    prev_count = len([x for x in prev_raw.split(",") if x.strip()]) if prev_raw else 0
+    sess_set = bool((os.getenv("INTENTLOCK_SESSION_SECRET", "").strip() or settings.session_secret).strip())
+    if env_key:
+        if settings.is_production and len(env_key) < 16:
+            return {
+                "configured": False,
+                "source": "env_invalid_short",
+                "algorithm": "AES-256-GCM",
+                "key_fingerprint": None,
+                "previous_keys_configured": prev_count,
+                "session_secret_configured": sess_set,
+                "error": "INTENTLOCK_ENCRYPTION_KEY must be at least 16 characters (32-byte base64 recommended).",
+            }
+        fp = _key_fingerprint(_derive_32_byte_key(env_key))
+        return {
+            "configured": True,
+            "source": "environment",
+            "algorithm": "AES-256-GCM",
+            "key_fingerprint": fp,
+            "previous_keys_configured": prev_count,
+            "session_secret_configured": sess_set or True,
+            "error": None,
+        }
+    if settings.is_production:
+        return {
+            "configured": False,
+            "source": "missing",
+            "algorithm": "AES-256-GCM",
+            "key_fingerprint": None,
+            "previous_keys_configured": prev_count,
+            "session_secret_configured": sess_set,
+            "error": "INTENTLOCK_ENCRYPTION_KEY is missing in Vercel Environment Variables.",
+        }
+    fp = _key_fingerprint(_get_local_dev_key())
+    return {
+        "configured": True,
+        "source": "local_dev_keystore",
+        "algorithm": "AES-256-GCM",
+        "key_fingerprint": fp,
+        "previous_keys_configured": prev_count,
+        "session_secret_configured": True,
+        "error": None,
+    }
+
+
 def encrypt_secret(plaintext: str) -> str:
-    """Encrypt sensitive token or sanitized email body with AES-256-GCM."""
+    """Encrypt sensitive token or sanitized email body with AES-256-GCM (versioned key envelope)."""
     if not plaintext:
         return ""
     key = _resolve_aes_key()
+    fp = _key_fingerprint(key)
     nonce = os.urandom(12)
     aes = AESGCM(key)
-    ct = aes.encrypt(nonce, plaintext.encode("utf-8"), associated_data=b"intentlock:v1")
-    return f"enc:v1:{base64.urlsafe_b64encode(nonce).decode('ascii')}:{base64.urlsafe_b64encode(ct).decode('ascii')}"
+    ct = aes.encrypt(nonce, plaintext.encode("utf-8"), associated_data=b"intentlock:v2")
+    return f"enc:v2:{fp}:{base64.urlsafe_b64encode(nonce).decode('ascii')}:{base64.urlsafe_b64encode(ct).decode('ascii')}"
+
+
+def needs_re_encryption(ciphertext: str) -> bool:
+    """True if ciphertext uses legacy enc:v1 or was encrypted with an older rotated key."""
+    if not ciphertext:
+        return False
+    if ciphertext.startswith("enc:v1:"):
+        return True
+    if ciphertext.startswith("enc:v2:"):
+        parts = ciphertext.split(":", 4)
+        if len(parts) == 5:
+            active_fp = _key_fingerprint(_resolve_aes_key())
+            return parts[2] != active_fp
+    return False
 
 
 def decrypt_secret(ciphertext: str) -> str:
-    """Decrypt AES-256-GCM payload; rejects tampered ciphertexts cleanly."""
+    """Decrypt enc:v2 / enc:v1 AES-256-GCM payloads cleanly across active & rotated keys."""
     if not ciphertext:
         return ""
-    if not ciphertext.startswith("enc:v1:"):
-        raise ValueError("Unsupported or unencrypted secret envelope.")
-    parts = ciphertext.split(":", 3)
-    if len(parts) != 4:
-        raise ValueError("Malformed encrypted secret payload.")
-    nonce = base64.urlsafe_b64decode(parts[2].encode("ascii"))
-    ct = base64.urlsafe_b64decode(parts[3].encode("ascii"))
-    aes = AESGCM(_resolve_aes_key())
-    return aes.decrypt(nonce, ct, associated_data=b"intentlock:v1").decode("utf-8")
+    ring = _resolve_decryption_ring()
+
+    if ciphertext.startswith("enc:v2:"):
+        parts = ciphertext.split(":", 4)
+        if len(parts) != 5:
+            raise SecretDecryptionError("Malformed enc:v2 secret payload.")
+        target_fp = parts[2]
+        nonce = base64.urlsafe_b64decode(parts[3].encode("ascii"))
+        ct = base64.urlsafe_b64decode(parts[4].encode("ascii"))
+        ordered = sorted(ring, key=lambda k: 0 if _key_fingerprint(k) == target_fp else 1)
+        for key in ordered:
+            try:
+                return AESGCM(key).decrypt(nonce, ct, associated_data=b"intentlock:v2").decode("utf-8")
+            except Exception:
+                continue
+        raise SecretDecryptionError(
+            f"Unable to decrypt secret (key fingerprint {target_fp}); active or INTENTLOCK_PREVIOUS_ENCRYPTION_KEYS mismatch."
+        )
+
+    if ciphertext.startswith("enc:v1:"):
+        parts = ciphertext.split(":", 3)
+        if len(parts) != 4:
+            raise SecretDecryptionError("Malformed enc:v1 secret payload.")
+        nonce = base64.urlsafe_b64decode(parts[2].encode("ascii"))
+        ct = base64.urlsafe_b64decode(parts[3].encode("ascii"))
+        for key in ring:
+            try:
+                return AESGCM(key).decrypt(nonce, ct, associated_data=b"intentlock:v1").decode("utf-8")
+            except Exception:
+                continue
+        raise SecretDecryptionError("Unable to decrypt enc:v1 secret with current or previous encryption keys.")
+
+    raise SecretDecryptionError("Unsupported or unencrypted secret envelope.")
 
 
 def _session_hmac_key() -> bytes:
@@ -102,11 +230,9 @@ def _session_hmac_key() -> bytes:
         return hashlib.sha256(secret.encode("utf-8")).digest()
     if not settings.is_production:
         return _get_local_dev_key()
-    # Fallback in serverless if only encryption key is set
     env_enc = (os.getenv("INTENTLOCK_ENCRYPTION_KEY", "").strip() or settings.encryption_key).strip()
     if env_enc:
         return hashlib.sha256(f"session:{env_enc}".encode("utf-8")).digest()
-    # Process-local random secret if user hasn't set persistent secret yet
     return _get_local_dev_key()
 
 

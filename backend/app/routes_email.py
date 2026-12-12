@@ -20,7 +20,13 @@ from app.email.oauth import (
     get_provider_configs,
     revoke_provider_token,
 )
-from app.email.security import generate_oauth_state, generate_pkce_pair, is_encryption_configured
+from app.email.security import (
+    SecretDecryptionError,
+    encryption_status_report,
+    generate_oauth_state,
+    generate_pkce_pair,
+    is_encryption_configured,
+)
 from app.email.sync_engine import retry_failed_email_jobs, run_account_sync, start_background_sync
 from app.models.email_schemas import (
     ConflictResolutionRequest,
@@ -82,22 +88,52 @@ def _require_existing_session(request: Request) -> str:
 def _callback_url(request: Request, provider: str) -> str:
     base = (os.getenv("OAUTH_REDIRECT_BASE_URL") or settings.oauth_redirect_base_url).strip().rstrip("/")
     if not base:
-        base = str(request.base_url).rstrip("/")
+        fwd_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+        fwd_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip() or "https"
+        if fwd_host:
+            base = f"{fwd_proto}://{fwd_host}"
+        else:
+            prod_domain = os.getenv("VERCEL_PROJECT_PRODUCTION_URL", "").strip()
+            if settings.is_production and prod_domain:
+                base = prod_domain if prod_domain.startswith("http") else f"https://{prod_domain}"
+            else:
+                base = str(request.base_url).rstrip("/")
     return f"{base}/api/email/oauth/callback/{provider}"
 
 
 @email_router.get("/api/email/providers")
 async def list_email_providers(request: Request, response: Response) -> Dict[str, Any]:
-    """Ensure workspace session exists and report real OAuth & encryption readiness."""
-    user_id, new_token = _resolve_or_create_session(request, response)
+    """Ensure workspace session exists and report real OAuth, AES-256-GCM & DB readiness."""
     configs = get_provider_configs()
-    db = get_db()
+    enc_status = encryption_status_report()
+    user_id = ""
+    new_token: Optional[str] = None
+    db_status: Dict[str, Any]
+    try:
+        db = get_db()
+        db_status = db.status_report()
+        if db_status.get("connected"):
+            user_id, new_token = _resolve_or_create_session(request, response)
+    except Exception as exc:
+        db_status = {
+            "dialect": "postgresql" if settings.database_url.startswith(("postgres://", "postgresql://")) else "sqlite",
+            "connected": False,
+            "persistent": False,
+            "ephemeral": settings.is_production,
+            "source_env_var": None,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+
     out: Dict[str, Any] = {
-        "session_initialized": True,
-        "workspace_user_id": user_id,
-        "encryption_ready": is_encryption_configured(),
-        "database_mode": "postgresql" if db.dialect == "postgres" else "sqlite",
-        "database_ephemeral": db.is_ephemeral,
+        "session_initialized": bool(user_id),
+        "workspace_user_id": user_id or "unavailable",
+        "encryption_ready": bool(enc_status["configured"]),
+        "database_mode": db_status.get("dialect", "sqlite"),
+        "database_ephemeral": bool(db_status.get("ephemeral", True)),
+        "system_status": {
+            "encryption": enc_status,
+            "database": db_status,
+        },
         "confidence_threshold": settings.classification_confidence_threshold,
         "providers": [
             {
@@ -255,6 +291,8 @@ async def trigger_sync(account_id: str, payload: SyncTriggerRequest, request: Re
             sender_filters=payload.sender_filters,
             prefer_llm=payload.prefer_llm,
         )
+    except SecretDecryptionError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
