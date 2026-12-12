@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Tuple
@@ -22,11 +23,12 @@ def _is_production_env() -> bool:
     return bool(os.getenv("VERCEL") or os.getenv("VERCEL_ENV") or os.getenv("ENVIRONMENT") == "production")
 
 
-# Load local .env file outside production without overriding already-set OS variables
-if not _is_production_env():
-    _ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
-    if _ROOT_ENV.exists():
-        load_dotenv(_ROOT_ENV, override=False)
+# Load local .env.local / .env files outside production & pytest without overriding OS variables
+if not _is_production_env() and not os.getenv("PYTEST_CURRENT_TEST") and "pytest" not in sys.modules:
+    _PROJECT_ROOT = Path(__file__).resolve().parents[2]
+    for _env_file in (_PROJECT_ROOT / ".env.local", _PROJECT_ROOT / ".env"):
+        if _env_file.exists():
+            load_dotenv(_env_file, override=False)
 
 
 def _resolve_sqlite_path() -> str:
@@ -42,7 +44,7 @@ def resolve_database_config() -> Tuple[str, str]:
     """Return (database_url, source_env_var_name) checking all standard Postgres URL env vars."""
     for var in _DB_ENV_CANDIDATES:
         val = os.getenv(var, "").strip()
-        if val:
+        if val and val != "[SENSITIVE]":
             return val, var
     return "", ""
 
