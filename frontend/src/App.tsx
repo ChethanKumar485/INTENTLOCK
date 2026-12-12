@@ -10,6 +10,7 @@ import {
   HelpCircle,
   Info,
   Lock,
+  Mail,
   Moon,
   Printer,
   RefreshCw,
@@ -29,6 +30,9 @@ const DeliverablesTab = lazy(() => import('./components/DeliverablesTab').then((
 const QuestionnaireTab = lazy(() => import('./components/QuestionnaireTab').then((m) => ({ default: m.QuestionnaireTab })));
 const ScopeShieldReadinessTab = lazy(() =>
   import('./components/ScopeShieldReadinessTab').then((m) => ({ default: m.ScopeShieldReadinessTab }))
+);
+const EmailIntegrationView = lazy(() =>
+  import('./components/EmailIntegrationView').then((m) => ({ default: m.EmailIntegrationView }))
 );
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
@@ -83,6 +87,10 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [modelStatus, setModelStatus] = useState<ModelStatusResponse | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [workspaceMode, setWorkspaceMode] = useState<'analyzer' | 'email'>(() => {
+    const q = new URLSearchParams(window.location.search);
+    return q.get('view') === 'email' || q.has('connected') || q.has('oauth_error') ? 'email' : 'analyzer';
+  });
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -251,6 +259,20 @@ export default function App() {
     setActiveTarget(target);
   };
 
+  const handleOpenFromEmail = (emailBody: string, precomputed?: AnalysisResponse) => {
+    setRawText(emailBody);
+    if (precomputed) {
+      setAnalysis(precomputed);
+      setEditedSections(precomputed.brief.sections);
+      setDeliverables(precomputed.deliverables);
+      setQuestions(precomputed.questions);
+      setScopeShield(precomputed.scope_shield);
+      setIsEditingSource(false);
+    }
+    setWorkspaceMode('analyzer');
+    showToast('Loaded synchronized email into Request Analyzer.');
+  };
+
   const blockingCount = analysis
     ? questions.filter((q) => q.priority === 'blocking' && !q.answer?.trim()).length
     : 0;
@@ -290,6 +312,33 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Workspace Switcher */}
+            <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-navy-950 p-0.5">
+              <button
+                type="button"
+                onClick={() => setWorkspaceMode('analyzer')}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
+                  workspaceMode === 'analyzer'
+                    ? 'bg-cyan-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Request Analyzer
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkspaceMode('email')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
+                  workspaceMode === 'email'
+                    ? 'bg-cyan-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Mail className="w-3.5 h-3.5" />
+                Email Sync
+              </button>
+            </div>
+
             {/* Honest Inference Mode Pill */}
             <div
               className={`text-[11px] font-mono px-2.5 py-1.5 rounded-lg border flex items-center gap-1.5 ${
@@ -332,6 +381,15 @@ export default function App() {
       </header>
 
       {/* Top Summary Metrics Bar */}
+      {workspaceMode === 'email' ? (
+        <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Loading Email Intelligence Workspace...</div>}>
+          <EmailIntegrationView
+            onOpenInAnalyzer={handleOpenFromEmail}
+            onNotify={showToast}
+          />
+        </Suspense>
+      ) : (
+        <>
       <div className="no-print border-b border-slate-200 dark:border-slate-800/80 bg-white/60 dark:bg-navy-900/60">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 flex-1">
@@ -767,6 +825,8 @@ export default function App() {
           )}
         </section>
       </main>
+        </>
+      )}
 
       <Suspense fallback={null}>
         <AboutModal open={aboutOpen} onClose={() => setAboutOpen(false)} />

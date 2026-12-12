@@ -212,3 +212,189 @@ export interface ModelStatusResponse {
   fallback_available: boolean;
   default_inference_mode: 'ollama' | 'deterministic_fallback';
 }
+
+export type EmailProvider = 'google' | 'microsoft';
+
+export interface EmailProviderStatus {
+  provider: EmailProvider;
+  display_name: string;
+  configured: boolean;
+  scopes: string[];
+  missing_env_vars: string[];
+  redirect_uri: string;
+}
+
+export interface EmailProvidersResponse {
+  session_initialized: boolean;
+  workspace_user_id: string;
+  encryption_ready: boolean;
+  database_mode: 'sqlite' | 'postgresql';
+  database_ephemeral: boolean;
+  confidence_threshold: number;
+  providers: EmailProviderStatus[];
+}
+
+export interface ConnectedEmailAccount {
+  id: string;
+  provider: EmailProvider;
+  email_address: string;
+  display_name: string;
+  scopes: string[];
+  status: 'connected' | 'expired' | 'revoked' | 'error';
+  last_error?: string | null;
+  last_synced_at?: string | null;
+  token_expires_at?: string | null;
+  filter_date_from?: string | null;
+  filter_date_to?: string | null;
+  filter_senders: string[];
+}
+
+export interface SyncJobSummary {
+  id: string;
+  account_id: string;
+  idempotency_key: string;
+  status: 'queued' | 'running' | 'completed' | 'partial' | 'failed';
+  total_scanned: number;
+  relevant_count: number;
+  ignored_count: number;
+  new_projects_count: number;
+  updates_count: number;
+  failed_items_count: number;
+  checkpoint: Record<string, unknown>;
+  error_message?: string | null;
+  started_at: string;
+  finished_at?: string | null;
+}
+
+export interface EmailDashboardMetrics {
+  connected_accounts: ConnectedEmailAccount[];
+  total_emails_scanned: number;
+  relevant_emails_identified: number;
+  ignored_emails: number;
+  new_project_requests: number;
+  existing_project_updates: number;
+  pending_approvals: number;
+  requirement_conflicts: number;
+  failed_sync_jobs: number;
+  projects_count: number;
+  last_successful_sync?: string | null;
+  latest_job?: SyncJobSummary | null;
+  database_mode: 'sqlite' | 'postgresql';
+  database_ephemeral: boolean;
+}
+
+export interface RequirementConflictItem {
+  id?: string;
+  existing_requirement_id?: string | null;
+  ontology_slot: string;
+  title: string;
+  description: string;
+  existing_quote: string;
+  new_quote: string;
+  resolution_status?: 'open' | 'resolved_keep_existing' | 'resolved_accept_new' | 'resolved_merged';
+  resolution_note?: string;
+}
+
+export interface SyncedEmailSummary {
+  id: string;
+  account_id: string;
+  provider_thread_id: string;
+  provider_message_id: string;
+  sender_email: string;
+  sender_name: string;
+  recipients: string[];
+  subject: string;
+  sent_at: string;
+  classification: string;
+  classification_confidence: number;
+  classification_evidence: string[];
+  classification_rationale: string;
+  needs_manual_review: boolean;
+  injection_alerts: InjectionAlert[];
+  matched_project_id?: string | null;
+  candidate_project_ids: string[];
+  match_confidence: number;
+  match_reason: string;
+  match_status: 'matched' | 'needs_confirmation' | 'unmatched' | 'ignored';
+  processing_status: 'queued' | 'processed' | 'failed' | 'ignored';
+  approval_status: 'pending' | 'approved' | 'rejected' | 'auto_ignored';
+  conflicts: RequirementConflictItem[];
+  scope_change_report: {
+    classification?: string;
+    impacted_slots?: string[];
+    new_confirmed_count?: number;
+    unclear_count?: number;
+    proposed_deliverables_count?: number;
+    conflicts_detected?: number;
+    requires_client_reapproval?: boolean;
+    summary?: string;
+  };
+  processed_at?: string | null;
+}
+
+export interface SyncedEmailDetail extends SyncedEmailSummary {
+  sanitized_body_text: string;
+  analysis?: AnalysisResponse;
+  thread_siblings: Array<{
+    id: string;
+    subject: string;
+    sender_email: string;
+    sender_name: string;
+    sent_at: string;
+    classification: string;
+    processing_status: string;
+  }>;
+  stored_conflicts: RequirementConflictItem[];
+}
+
+export interface SyncedProjectSummary {
+  id: string;
+  name: string;
+  client_name: string;
+  client_email: string;
+  project_type: string;
+  status: string;
+  readiness_score: number;
+  readiness_band: string;
+  version: number;
+  updated_at: string;
+}
+
+export interface SyncedProjectDetail extends SyncedProjectSummary {
+  brief: ProjectBrief;
+  deliverables: DeliverableItem[];
+  questions: ClarificationQuestion[];
+  scope_changes: Array<Record<string, unknown>>;
+  requirements: Array<{
+    id: string;
+    ontology_slot: string;
+    state: RequirementState;
+    title: string;
+    description: string;
+    evidence_quote: string;
+    sender_email: string;
+    sent_at: string;
+    source_reference: string;
+    status: string;
+    version: number;
+  }>;
+  conflicts: RequirementConflictItem[];
+  versions: Array<{
+    id: string;
+    version_number: number;
+    source_email_id?: string | null;
+    change_summary: string;
+    created_by: string;
+    created_at: string;
+  }>;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  actor: string;
+  action: string;
+  resource_type: string;
+  resource_id: string;
+  details: Record<string, unknown>;
+  created_at: string;
+}

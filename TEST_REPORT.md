@@ -8,7 +8,7 @@
 
 Command: `python -m pytest backend/tests -v`
 
-- **Total Tests**: 14 passed, 0 failed (execution time: `3.64s`)
+- **Total Tests**: 22 passed, 0 failed (execution time: `21.65s`)
 - **Coverage Areas**:
   - `test_pipeline_unit.py` (7 tests):
     - Stage 1 sentence segmentation, exact character offsets, Unicode preservation
@@ -18,15 +18,24 @@ Command: `python -m pytest backend/tests -v`
     - Stage 4 Verification Gate rejects ungrounded quotes and extra ungrounded numbers/tech terms (`5-page`, `Stripe`)
     - Stage 4 blocks negated statements from Confirmed and downgrades conditionals (`maybe`, `later`) to Unclear
     - Bakery demo (`"Build a modern website quickly for my bakery."`) verified free of fabricated assumptions
-  - `test_api_integration.py` (6 tests):
+  - `test_api_integration.py` (7 tests):
     - `GET /api/health` and `GET /api/model-status`
     - `POST /api/analyze` -> `POST /api/clarify` readiness improvement while preserving `raw_text` immutably
     - `POST /api/validate` direct gate hallucination rejection
     - `POST /api/readiness` custom threshold computation
     - Mocked Ollama JSON-schema extraction + Stage 4 gate blocking ungrounded `Epic EHR` claim
     - Error recovery on empty (`400`) and oversized (`422`) inputs
+    - Vercel serverless ASGI entrypoint (`api/index.py`) & `Cache-Control: no-store` verification
   - `test_benchmark_eval.py` (1 test):
     - Enforces safety invariants across all 50 synthetic evaluation cases
+  - `test_email_integration.py` (7 comprehensive tests covering all 14 reliability & security scenarios):
+    - AES-256-GCM encryption/decryption, read-only OAuth PKCE URL verification, automatic expired access token refresh & revoked refresh token recovery
+    - Strict multi-user session isolation, tampered OAuth `state` rejection, and account disconnect + full data purge
+    - Network disconnection error handling, HTTP `429 Retry-After` backoff recovery, and `503` transient API downtime
+    - 22+ paginated multi-page Gmail inbox sync, duplicate RFC `Message-ID` / SHA-256 rejection, privacy enforcement (promo bodies discarded), concurrent lock deduplication, and idempotent restart re-sync
+    - Multi-project ambiguous match guard (`needs_confirmation`), non-overwriting requirement conflict detection (`$3,000` vs `$5,500`, static vs dynamic Stripe auth), `requirement_versions`, and conflict resolution
+    - Injected DB transaction failure rollback verification & `failed_email_jobs` dead-letter recovery
+    - Malicious HTML `<script>` + hidden `display:none` prompt-injection stripping & low-confidence (`<0.72`) manual review classification fallback
 
 ---
 

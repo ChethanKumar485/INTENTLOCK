@@ -56,3 +56,28 @@ Recalculates brief and readiness after client answers are recorded, preserving `
 Computes Scope Readiness Score directly from aggregate counts and optional custom band thresholds.
 - **Request Body**: `ReadinessRequest`
 - **200 Response**: `ReadinessAssessment`
+
+---
+
+## Email Integration, OAuth & Synchronization Endpoints
+
+> All Email Integration endpoints enforce strict per-user session isolation via the HttpOnly `intentlock_session` cookie (or `X-IntentLock-Session` header).
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/api/email/providers` | Initializes workspace session cookie, reports OAuth configuration (`google` `gmail.readonly`, `microsoft` `Mail.Read`), AES-256-GCM encryption status, and DB mode. |
+| `POST` | `/api/email/oauth/start` | Generates PKCE `S256` challenge + CSRF `state` and returns real Google/Microsoft OAuth 2.0 `authorize_url`. |
+| `GET` | `/api/email/oauth/callback/{provider}` | Verifies CSRF `state`, exchanges auth code for encrypted tokens, and links mailbox cleanly. |
+| `GET` | `/api/email/accounts` | Lists connected mailboxes (tokens never exposed). |
+| `DELETE` | `/api/email/accounts/{account_id}` | Revokes OAuth token (Google) and purges all synced emails, threads, failed jobs & sync history inside an ACID transaction. |
+| `POST` | `/api/email/sync/{account_id}` | Triggers idempotent incremental inbox synchronization with optional `date_from`, `date_to`, `sender_filters`, and `idempotency_key`. |
+| `GET` | `/api/email/jobs/{job_id}` | Returns live sync job progress, counters, and checkpoint state. |
+| `POST` | `/api/email/retry-failed` | Replays persisted dead-letter items from `failed_email_jobs`. |
+| `GET` | `/api/email/dashboard` | Returns real database metrics (`total_emails_scanned`, `relevant_emails_identified`, `ignored_emails`, `new_project_requests`, `existing_project_updates`, `pending_approvals`, `requirement_conflicts`, `failed_sync_jobs`, `last_successful_sync`). |
+| `GET` | `/api/email/messages` | Searchable, filterable, paginated list of synchronized relevant emails. |
+| `GET` | `/api/email/messages/{email_id}` | Full sanitized email body, full thread siblings, AI classification evidence, Stage 1-5 extracted brief, and detected conflicts. |
+| `POST` | `/api/email/messages/{email_id}/match` | Resolves ambiguous multi-project matches (`assign_existing` or `create_new`). |
+| `POST` | `/api/email/messages/{email_id}/review` | Approves (recording new project version + conflicts cleanly) or rejects synchronized email updates. |
+| `POST` | `/api/email/conflicts/{conflict_id}/resolve` | Resolves open requirement conflicts (`resolved_keep_existing`, `resolved_accept_new`, `resolved_merged`). |
+| `GET` | `/api/projects` & `GET /api/projects/{project_id}` | Lists user projects and retrieves full cumulative brief, traceability records, conflicts, and `requirement_versions`. |
+| `GET` | `/api/email/audit-logs` | Returns user-scoped security & synchronization audit log trail. |

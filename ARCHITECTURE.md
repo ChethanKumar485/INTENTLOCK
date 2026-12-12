@@ -78,4 +78,24 @@ flowchart LR
 | **Ollama (`qwen2.5:7b` / `llama3.1:8b`)** | Local open-weights LLM runtime with JSON schema mode | Privacy-first local inference with zero paid API keys | `llm_extractor.py` | Calls `/api/chat` with `format` JSON schema and `temperature: 0` | OpenAI API, Anthropic API, vLLM | (+) Free, offline, private; (-) Requires ~5GB RAM/VRAM; mitigated via explicit deterministic fallback |
 
 ### Local Model Selection Rationale
-`qwen2.5:7b` is configured as the default Ollama model (with `llama3.1:8b` supported via `OLLAMA_MODEL`), because Qwen 2.5 7B provides strong structured JSON-schema adherence at ~4.7 GB quantized footprint—fitting typical 8–16 GB developer laptops without paid cloud keys. When Ollama is offline or unavailable, BriefReady transparently switches to `deterministic_fallback` and labels `inference.mode = "deterministic_fallback"` in both API responses and the UI status pill.
+`qwen2.5:7b` is configured as the default Ollama model (with `llama3.1:8b` supported via `OLLAMA_MODEL`), because Qwen 2.5 7B provides strong structured JSON-schema adherence at ~4.7 GB quantized footprint—fitting typical 8–16 GB developer laptops without paid cloud keys. When Ollama is offline or unavailable, IntentLock transparently switches to `deterministic_fallback` and labels `inference.mode = "deterministic_fallback"` in both API responses and the UI status pill.
+
+## 5. Intelligent Email Integration, Verification & Sync Architecture
+
+```mermaid
+flowchart TB
+    Browser["IntentLock React UI (Email Sync Tab)"] --> API["FastAPI Email Router (/api/email/*, /api/projects/*)"]
+    API --> OAuth["OAuth 2.0 + PKCE (Gmail readonly / Outlook Mail.Read)"]
+    API --> Sync["Idempotent Sync Engine + Per-Account Lock"]
+    Sync --> Providers["Gmail REST v1 / Microsoft Graph v1.0"]
+    Providers --> Sanitizer["HTML Sanitizer & Prompt-Injection Scanner"]
+    Sanitizer --> Classifier["9-Category Classifier (Ollama JSON + Deterministic Fallback)"]
+    Classifier -->|"Irrelevant"| Ignore["Metadata-Only Dedup Stub (No Personal Body Stored)"]
+    Classifier -->|"Relevant"| Intel["5-Stage Evidence-Locked Engine"]
+    Intel --> Matcher["Multi-Signal Project Matcher + Ambiguity Guard"]
+    Matcher --> DB["ACID DB (SQLite Dev / PostgreSQL Prod): 13 Normalized Tables"]
+    Matcher --> Conflicts["Conflict Detector & Requirement Version Control"]
+```
+
+### Database Tables (`backend/app/db/schema.py`)
+`users`, `user_sessions`, `oauth_states`, `email_accounts`, `projects`, `sync_jobs`, `email_threads`, `synced_emails`, `project_requirements`, `requirement_conflicts`, `requirement_versions`, `failed_email_jobs`, `audit_logs` — backed by `sqlite3` locally and `pg8000` PostgreSQL via `DATABASE_URL` in production.

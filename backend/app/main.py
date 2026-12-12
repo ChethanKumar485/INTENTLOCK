@@ -27,6 +27,7 @@ from app.pipeline.llm_extractor import check_ollama_status
 from app.pipeline.nlp_scanner import scan_ambiguities
 from app.pipeline.readiness import compute_readiness_from_counts
 from app.pipeline.verification_gate import run_verification_gate
+from app.routes_email import email_router
 
 # Privacy-first logging: never log client request payloads
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -34,17 +35,19 @@ logger = logging.getLogger("intentlock")
 
 app = FastAPI(
     title="IntentLock API",
-    description="Evidence-Locked Hybrid Requirement Intelligence Engine — Developed by Team Asterisk",
-    version="1.0.0",
+    description="Evidence-Locked Hybrid Requirement Intelligence & Email Sync Engine — Team Asterisk",
+    version="1.1.0",
 )
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-IntentLock-Session"],
 )
+
+app.include_router(email_router)
 
 _RATE_BUCKETS: Dict[str, Deque[float]] = defaultdict(deque)
 

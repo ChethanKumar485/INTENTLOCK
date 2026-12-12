@@ -4,11 +4,25 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import List
 
 
 def _is_production_env() -> bool:
     return bool(os.getenv("VERCEL") or os.getenv("VERCEL_ENV") or os.getenv("ENVIRONMENT") == "production")
+
+
+def _resolve_sqlite_path() -> str:
+    explicit = os.getenv("INTENTLOCK_DB_PATH", "").strip()
+    if explicit:
+        return explicit
+    if _is_production_env():
+        return "/tmp/intentlock.db"
+    return str(Path(__file__).resolve().parents[2] / "data" / "intentlock.db")
+
+
+def _resolve_database_url() -> str:
+    return (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or "").strip()
 
 
 def _resolve_ollama_url() -> str:
@@ -73,6 +87,20 @@ class Settings:
     ollama_timeout_seconds: float = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "8.0"))
     cors_origins: List[str] = field(default_factory=_resolve_cors_origins)
     thresholds: ReadinessThresholds = field(default_factory=ReadinessThresholds)
+    database_url: str = field(default_factory=_resolve_database_url)
+    sqlite_path: str = field(default_factory=_resolve_sqlite_path)
+    encryption_key: str = field(default_factory=lambda: os.getenv("INTENTLOCK_ENCRYPTION_KEY", "").strip())
+    session_secret: str = field(default_factory=lambda: os.getenv("INTENTLOCK_SESSION_SECRET", "").strip())
+    google_client_id: str = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_ID", "").strip())
+    google_client_secret: str = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_SECRET", "").strip())
+    microsoft_client_id: str = field(default_factory=lambda: os.getenv("MICROSOFT_CLIENT_ID", "").strip())
+    microsoft_client_secret: str = field(default_factory=lambda: os.getenv("MICROSOFT_CLIENT_SECRET", "").strip())
+    microsoft_tenant: str = field(default_factory=lambda: (os.getenv("MICROSOFT_TENANT_ID") or "common").strip())
+    oauth_redirect_base_url: str = field(default_factory=lambda: os.getenv("OAUTH_REDIRECT_BASE_URL", "").strip())
+    classification_confidence_threshold: float = float(
+        os.getenv("INTENTLOCK_CLASSIFICATION_CONFIDENCE_THRESHOLD", "0.72")
+    )
+    email_sync_max_messages: int = int(os.getenv("INTENTLOCK_EMAIL_SYNC_MAX_MESSAGES", "50"))
 
 
 settings = Settings()

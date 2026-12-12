@@ -15,8 +15,16 @@ frontend/dist/
 frontend/.vite/
 *.tsbuildinfo
 
+# Local DB & Keys (never commit!)
+data/
+*.db
+*.db-shm
+*.db-wal
+.local_master.key
+
 # Vercel local state
 .vercel/
+.vercel
 
 # OS / IDE
 .DS_Store

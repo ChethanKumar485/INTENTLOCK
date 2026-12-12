@@ -51,7 +51,27 @@ flowchart LR
 | `OLLAMA_TIMEOUT_SECONDS` | Server | Optional | Default `8.0` to stay within Vercel's `10s` Hobby function timeout. |
 | `INTENTLOCK_RATE_LIMIT_PER_MIN` | Server | Optional | Default `60` POST requests/minute per IP per warm instance. |
 | `INTENTLOCK_CORS_ORIGINS` | Server | Optional | Comma-separated origins; Vercel's `VERCEL_URL` and `VERCEL_PROJECT_PRODUCTION_URL` are auto-included. |
+| `DATABASE_URL` | Server (Secret) | Recommended for Email Sync | PostgreSQL connection string (`postgresql://...`, powered by `pg8000`). Uses local ACID SQLite when unset (`/tmp/intentlock.db` on Vercel is ephemeral across cold starts). |
+| `INTENTLOCK_ENCRYPTION_KEY` | Server (Secret) | Required in Prod for Email | 32-byte key / secret for AES-256-GCM encryption of OAuth tokens and relevant email bodies. |
+| `INTENTLOCK_SESSION_SECRET` | Server (Secret) | Recommended | HMAC secret used to hash HttpOnly workspace sessions. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Server (Secret) | For Gmail OAuth | Google Cloud OAuth 2.0 Web Application credentials (`gmail.readonly` scope). |
+| `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` | Server (Secret) | For Outlook OAuth | Microsoft Entra ID app credentials (`Mail.Read`, `offline_access` scopes). |
+| `OAUTH_REDIRECT_BASE_URL` | Server | Optional | Override public callback origin (e.g. `https://intentlock-ebon.vercel.app`). |
 | `VITE_API_BASE_URL` | Frontend Build | Optional | Leave empty for same-origin `/api/*` on Vercel; set only if hosting the backend externally (e.g. Render/Cloud Run). |
+
+### Email API Console Configuration
+1. **Google Cloud Console (Gmail)**:
+   - Enable **Gmail API**.
+   - Configure OAuth Consent Screen with read-only scope `https://www.googleapis.com/auth/gmail.readonly` (never request `gmail.send` or `gmail.modify`).
+   - Create OAuth 2.0 Client ID (Web Application) with Authorized Redirect URIs:
+     - Local: `http://localhost:5173/api/email/oauth/callback/google` (or `http://localhost:8000/api/email/oauth/callback/google`)
+     - Vercel Production: `https://intentlock-ebon.vercel.app/api/email/oauth/callback/google`
+2. **Microsoft Entra ID / Azure App Registration (Outlook / M365)**:
+   - Register app supporting Personal + Organizational accounts (`MICROSOFT_TENANT_ID=common`).
+   - Add Redirect URI (Web):
+     - Local: `http://localhost:5173/api/email/oauth/callback/microsoft`
+     - Vercel Production: `https://intentlock-ebon.vercel.app/api/email/oauth/callback/microsoft`
+   - Under API Permissions -> Microsoft Graph -> Delegated: add `openid`, `profile`, `email`, `offline_access`, `Mail.Read`.
 
 ---
 
@@ -91,4 +111,5 @@ vercel --prod
 - **Serverless Cold Starts**: First `/api/*` request after idle may take ~1–2s to warm the Python runtime; subsequent requests complete in <200ms.
 - **In-Memory Rate Limiter Scope**: Sliding-window rate limiting runs per warm serverless container instance; for strict global throttling across regions, add Upstash Redis if scaling beyond hackathon traffic.
 - **10s Hobby Timeout**: If connecting an external `OLLAMA_BASE_URL` on Vercel Hobby (`maxDuration: 10`), keep `OLLAMA_TIMEOUT_SECONDS=8.0` or deploy the API to Render/Cloud Run for slower CPU-only LLM inference.
-- **Public URL / Auth Status**: Pending user Vercel/GitHub authentication (see final deployment report).
+- **Public Production URL**: [https://intentlock-ebon.vercel.app](https://intentlock-ebon.vercel.app) (Vercel Project `intentlock` / `prj_JJIOV4Ri3Qxv7H5hV5WhcO93oaO6`; Same-Origin API Base: `https://intentlock-ebon.vercel.app/api`).
+- **Ephemeral vs Durable DB on Vercel**: Without `DATABASE_URL` configured, Email Sync falls back to ephemeral `/tmp/intentlock.db` (resetting across cold starts). Provision Neon/Supabase PostgreSQL in Vercel Environment Variables (`DATABASE_URL` + `INTENTLOCK_ENCRYPTION_KEY`) and OAuth Client IDs/Secrets before connecting production mailboxes.

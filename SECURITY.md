@@ -15,5 +15,14 @@
 ## 3. Web & API Hardening
 - **XSS Protection**: React JSX text escaping renders all untrusted client spans safely without `dangerouslySetInnerHTML`.
 - **Payload & Input Validation**: Pydantic v2 enforces `1 <= len(raw_text) <= 25000`, and HTTP middleware rejects oversized bodies (`413`).
-- **Strict CORS**: Configured via `BRIEFREADY_CORS_ORIGINS` allowing only local frontend origins and `GET`/`POST`/`OPTIONS` methods.
-- **Timeouts**: Outbound Ollama probes and inference requests use strict timeouts (`1.5s` / `12.0s`) and gracefully fall back without hanging.
+- **Strict CORS**: Configured via `INTENTLOCK_CORS_ORIGINS` allowing explicit origins and `GET`/`POST`/`DELETE`/`OPTIONS` with HttpOnly credentials.
+- **Timeouts**: Outbound Ollama probes and email API requests use strict timeouts, exponential backoff retries, and `429 Retry-After` handling.
+
+## 4. Email OAuth, Token Encryption & Multi-User Isolation
+- **Read-Only Minimal Scopes**: Google OAuth requests only `openid email profile https://www.googleapis.com/auth/gmail.readonly`; Microsoft OAuth requests only `openid profile email offline_access Mail.Read`. No send/reply/delete permissions are requested.
+- **Zero Password Storage**: Authenticates solely via OAuth 2.0 Authorization Code flow with PKCE (`S256`) and single-use CSRF `state`.
+- **AES-256-GCM Encryption at Rest**: OAuth `access_token`, `refresh_token`, and relevant email bodies are encrypted using AES-256-GCM (`INTENTLOCK_ENCRYPTION_KEY`) before database persistence and never returned to clients.
+- **Strict User Isolation**: `intentlock_session` (`HttpOnly`, `SameSite=Lax`, `Secure` in production, stored SHA-256 hashed in `user_sessions`) scopes every query (`WHERE user_id = ?`).
+- **HTML & Prompt-Injection Defense**: `sanitize_email_content()` strips `<script>`, `<style>`, `<iframe>`, comments, zero-width overrides, and hidden elements (`display:none`, `font-size:0`), while Stage 1 treats all email & attachment text strictly as untrusted data.
+- **No Unnecessary Personal Data**: Promotions, newsletters, and irrelevant emails are pre-filtered and recorded only as deduplication metadata stubs without retaining body text.
+- **Right to Erasure**: `DELETE /api/email/accounts/{account_id}` revokes provider tokens and cascade-deletes all synced emails, threads, and job records for that mailbox.
