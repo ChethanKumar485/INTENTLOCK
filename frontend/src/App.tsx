@@ -83,6 +83,9 @@ const TemplatesModal = lazy(() =>
 const DedicatedSectionWindow = lazy(() =>
   import('./components/DedicatedSectionWindow').then((m) => ({ default: m.DedicatedSectionWindow }))
 );
+const LandingPage = lazy(() =>
+  import('./components/LandingPage').then((m) => ({ default: m.LandingPage }))
+);
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
@@ -197,15 +200,21 @@ export default function App() {
   const [historyItems, setHistoryItems] = useState<SavedWorkspaceItem[]>([]);
 
   const [workspaceMode, setWorkspaceMode] = useState<
-    'analyzer' | 'email' | 'brief' | 'deliverables' | 'questions' | 'scope_shield'
+    'landing' | 'analyzer' | 'email' | 'brief' | 'deliverables' | 'questions' | 'scope_shield'
   >(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get('view') === 'email' || q.has('connected') || q.has('oauth_error')) return 'email';
     const view = q.get('view');
-    if (view === 'brief' || view === 'deliverables' || view === 'questions' || view === 'scope_shield') {
+    if (
+      view === 'analyzer' ||
+      view === 'brief' ||
+      view === 'deliverables' ||
+      view === 'questions' ||
+      view === 'scope_shield'
+    ) {
       return view;
     }
-    return 'analyzer';
+    return 'landing';
   });
 
   useEffect(() => {
@@ -548,41 +557,77 @@ export default function App() {
   const wordCount = rawText.trim() ? rawText.trim().split(/\s+/).length : 0;
 
   return (
-    <div className="min-h-screen flex bg-[#f4f5fb] dark:bg-navy-950 text-slate-900 dark:text-slate-100 tech-grid-bg transition-colors">
-      {/* Persistent Deep-Indigo Left Sidebar */}
-      <AppSidebar
-        activeNav={sidebarActiveNav}
-        onSelectNav={handleSelectSidebarNav}
-        emailConnected={emailConnected}
-        savedCount={savedItems.length}
-        historyCount={historyItems.length}
-        inferenceMode={analysis?.inference.mode ?? modelStatus?.default_inference_mode ?? 'deterministic_fallback'}
-        modelName={analysis?.inference.model_name ?? modelStatus?.ollama.active_model}
-        mobileOpen={mobileMenuOpen}
-        onCloseMobile={() => setMobileMenuOpen(false)}
-        onOpenSaved={() => setSavedOpen(true)}
-        onOpenHistory={() => setHistoryOpen(true)}
-        onScrollToTemplates={() => setTemplatesOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onOpenAbout={() => setAboutOpen(true)}
-      />
+    <div className="min-h-screen bg-[#f4f5fb] dark:bg-navy-950 text-slate-900 dark:text-slate-100 tech-grid-bg transition-colors">
+      {workspaceMode === 'landing' ? (
+        <Suspense
+          fallback={<div className="p-10 text-center text-xs text-slate-500">Loading IntentLock Landing Page...</div>}
+        >
+          <LandingPage
+            darkMode={darkMode}
+            onToggleDarkMode={() => setDarkMode((d) => !d)}
+            emailConnected={emailConnected}
+            modelStatus={modelStatus}
+            onLaunchWorkspace={(mode) => {
+              setWorkspaceMode(mode);
+              if (mode === 'analyzer') setActiveTab('requirements');
+            }}
+            onRunDemoRequest={(text, presetId) => {
+              setWorkspaceMode('analyzer');
+              setActiveTab('requirements');
+              if (presetId) setSelectedPresetId(presetId);
+              setRawText(text);
+              setIsEditingSource(true);
+              runAnalyze(text);
+            }}
+            onOpenTemplates={() => setTemplatesOpen(true)}
+            onOpenAbout={() => setAboutOpen(true)}
+          />
+        </Suspense>
+      ) : (
+        <div className="min-h-screen flex">
+          {/* Persistent Deep-Indigo Left Sidebar */}
+          <AppSidebar
+            activeNav={sidebarActiveNav}
+            onSelectNav={handleSelectSidebarNav}
+            emailConnected={emailConnected}
+            savedCount={savedItems.length}
+            historyCount={historyItems.length}
+            inferenceMode={analysis?.inference.mode ?? modelStatus?.default_inference_mode ?? 'deterministic_fallback'}
+            modelName={analysis?.inference.model_name ?? modelStatus?.ollama.active_model}
+            mobileOpen={mobileMenuOpen}
+            onCloseMobile={() => setMobileMenuOpen(false)}
+            onOpenSaved={() => setSavedOpen(true)}
+            onOpenHistory={() => setHistoryOpen(true)}
+            onScrollToTemplates={() => setTemplatesOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenAbout={() => setAboutOpen(true)}
+            onOpenLanding={() => setWorkspaceMode('landing')}
+          />
 
-      {/* Right Main Column */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Utility Header */}
-        <header className="no-print sticky top-0 z-20 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-navy-900/90 backdrop-blur-md">
-          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(true)}
-                className="lg:hidden p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                aria-label="Open navigation menu"
-              >
-                <Menu className="w-4 h-4" />
-              </button>
-              <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                <span className="font-semibold text-slate-800 dark:text-slate-200">
+          {/* Right Main Column */}
+          <div className="flex-1 min-w-0 flex flex-col">
+            {/* Top Utility Header */}
+            <header className="no-print sticky top-0 z-20 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-navy-900/90 backdrop-blur-md">
+              <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setMobileMenuOpen(true)}
+                    className="lg:hidden p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    aria-label="Open navigation menu"
+                  >
+                    <Menu className="w-4 h-4" />
+                  </button>
+                  <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <button
+                      type="button"
+                      onClick={() => setWorkspaceMode('landing')}
+                      className="text-indigo-600 dark:text-cyan-400 hover:underline font-medium"
+                    >
+                      Overview
+                    </button>
+                    <span className="text-slate-300 dark:text-slate-700">/</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">
                   {workspaceMode === 'email'
                     ? 'Email Sync & Intelligence'
                     : workspaceMode === 'brief'
@@ -1343,7 +1388,9 @@ export default function App() {
             </main>
           </div>
         )}
-      </div>
+          </div>
+        </div>
+      )}
 
       {/* Lazy-Loaded Modals */}
       <Suspense fallback={null}>

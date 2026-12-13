@@ -39,6 +39,7 @@ interface AppSidebarProps {
   onScrollToTemplates: () => void;
   onOpenSettings: () => void;
   onOpenAbout: () => void;
+  onOpenLanding?: () => void;
 }
 
 export const AppSidebar: React.FC<AppSidebarProps> = ({
@@ -56,6 +57,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onScrollToTemplates,
   onOpenSettings,
   onOpenAbout,
+  onOpenLanding,
 }) => {
   const navItems: Array<{ id: NavSection; label: string; icon: React.ReactNode; dot?: boolean }> = [
     { id: 'analyzer', label: 'Request Analyzer', icon: <Home className="w-4 h-4" /> },
@@ -79,7 +81,15 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         <div className="flex items-center justify-between gap-2 px-1">
           <button
             type="button"
-            onClick={() => handleNavClick('analyzer')}
+            onClick={() => {
+              if (onOpenLanding) {
+                onOpenLanding();
+                onCloseMobile();
+              } else {
+                handleNavClick('analyzer');
+              }
+            }}
+            title="Return to IntentLock Landing Page"
             className="flex items-center gap-3 text-left group"
           >
             <img
