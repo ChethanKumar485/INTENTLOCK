@@ -26,6 +26,8 @@ data/
 # Vercel local state
 .vercel/
 .vercel
+/package.json
+/package-lock.json
 
 # OS / IDE
 .DS_Store

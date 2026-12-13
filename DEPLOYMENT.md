@@ -3,7 +3,7 @@
 ## 1. Production Architecture
 IntentLock deploys as a unified **Vercel** project combining:
 - **Static SPA Frontend (`frontend/dist`)**: React 18 + TypeScript + Vite + Tailwind CSS bundle with code-split lazy tabs (`React.lazy`) and static brand assets (`/logo-full.jpg`, `/logo-mark.png`, `/favicon.png`).
-- **Python Serverless API (`api/index.py`)**: Wraps `backend/app/main.py` (FastAPI ASGI app) directly for Vercel's `@vercel/python` runtime using lean dependencies in root [requirements.txt](file:///D:/chethan.p/BE/5thsem/tryhack/requirements.txt) (`fastapi`, `pydantic`, `httpx`, `python-dotenv`).
+- **Python Serverless API (`api/index.py`)**: Wraps `backend/app/main.py` (FastAPI ASGI app) directly for Vercel's `@vercel/python` runtime using lean dependencies in root [requirements.txt](./requirements.txt) (`fastapi`, `pydantic`, `httpx`, `python-dotenv`).
 - **Routing (`vercel.json`)**:
   - `/api/(.*)` → `/api/index.py` (never intercepted by SPA fallback)
   - `/((?!api/).*)` → `/index.html` (SPA refresh & deep-link support)
@@ -111,5 +111,5 @@ vercel --prod
 - **Serverless Cold Starts**: First `/api/*` request after idle may take ~1–2s to warm the Python runtime; subsequent requests complete in <200ms.
 - **In-Memory Rate Limiter Scope**: Sliding-window rate limiting runs per warm serverless container instance; for strict global throttling across regions, add Upstash Redis if scaling beyond hackathon traffic.
 - **10s Hobby Timeout**: If connecting an external `OLLAMA_BASE_URL` on Vercel Hobby (`maxDuration: 10`), keep `OLLAMA_TIMEOUT_SECONDS=8.0` or deploy the API to Render/Cloud Run for slower CPU-only LLM inference.
-- **Public Production URL**: [https://intentlock-ebon.vercel.app](https://intentlock-ebon.vercel.app) (Vercel Project `intentlock` / `prj_JJIOV4Ri3Qxv7H5hV5WhcO93oaO6`; Same-Origin API Base: `https://intentlock-ebon.vercel.app/api`).
+- **Public Production URL Pattern**: `https://<your-vercel-app>.vercel.app` (Same-Origin API Base: `https://<your-vercel-app>.vercel.app/api`).
 - **Ephemeral vs Durable DB on Vercel**: Without `DATABASE_URL` configured, Email Sync falls back to ephemeral `/tmp/intentlock.db` (resetting across cold starts). Provision Neon/Supabase PostgreSQL in Vercel Environment Variables (`DATABASE_URL` + `INTENTLOCK_ENCRYPTION_KEY`) and OAuth Client IDs/Secrets before connecting production mailboxes.
