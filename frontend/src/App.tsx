@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   AlertCircle,
   Bell,
@@ -32,16 +32,18 @@ import { AppSidebar, NavSection } from './components/AppSidebar';
 import { EvidenceHighlighter } from './components/EvidenceHighlighter';
 import { ReadinessInsightsRail } from './components/ReadinessInsightsRail';
 import { RequirementsTab } from './components/RequirementsTab';
-import { SavedWorkspaceItem } from './components/WorkspaceDrawers';
-import { DEMO_PRESETS } from './data/presets';
+import { DEMO_PRESETS, DemoPreset } from './data/presets';
 import {
   AnalysisResponse,
   BriefSection,
   ClarificationQuestion,
+  DEFAULT_PREFERENCES,
   DeliverableItem,
   EvidenceHighlightTarget,
   ModelStatusResponse,
+  SavedWorkspaceItem,
   ScopeShieldClause,
+  WorkspacePreferences,
 } from './types';
 import {
   buildDeliverablesText,
@@ -75,6 +77,9 @@ const HistoryModal = lazy(() =>
 const SettingsModal = lazy(() =>
   import('./components/WorkspaceDrawers').then((m) => ({ default: m.SettingsModal }))
 );
+const TemplatesModal = lazy(() =>
+  import('./components/WorkspaceDrawers').then((m) => ({ default: m.TemplatesModal }))
+);
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
@@ -93,6 +98,7 @@ type RightTab = 'requirements' | 'brief' | 'deliverables' | 'questions' | 'readi
 const STORAGE_KEY = 'intentlock_local_draft_v1';
 const SAVED_KEY = 'intentlock_saved_requests_v1';
 const THEME_KEY = 'intentlock_theme_v1';
+const PREFS_KEY = 'intentlock_prefs_v1';
 
 const PRESET_META: Record<string, { icon: React.ReactNode; pillClass: string }> = {
   bakery: {
@@ -157,8 +163,19 @@ export default function App() {
   const [savedOpen, setSavedOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [readinessFocus, setReadinessFocus] = useState<'readiness' | 'scope_shield'>('readiness');
+
+  const [preferences, setPreferences] = useState<WorkspacePreferences>(() => {
+    try {
+      const raw = localStorage.getItem(PREFS_KEY);
+      return raw ? { ...DEFAULT_PREFERENCES, ...JSON.parse(raw) } : DEFAULT_PREFERENCES;
+    } catch {
+      return DEFAULT_PREFERENCES;
+    }
+  });
 
   const [thresholds, setThresholds] = useState({
     not_ready_max: 39,
@@ -180,8 +197,6 @@ export default function App() {
     const q = new URLSearchParams(window.location.search);
     return q.get('view') === 'email' || q.has('connected') || q.has('oauth_error') ? 'email' : 'analyzer';
   });
-
-  const templatesRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -431,6 +446,41 @@ export default function App() {
     showToast(`Loaded "${item.title}".`);
   };
 
+  const handleUpdatePreferences = (next: WorkspacePreferences) => {
+    setPreferences(next);
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleResetAllLocalData = () => {
+    setSavedItems([]);
+    setHistoryItems([]);
+    setPreferences(DEFAULT_PREFERENCES);
+    setPersistLocal(false);
+    setThresholds({ not_ready_max: 39, clarification_required_max: 69, nearly_ready_max: 89 });
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(SAVED_KEY);
+      localStorage.removeItem(PREFS_KEY);
+    } catch {
+      // ignore
+    }
+    showToast('All local drafts, saved briefs, history, and settings reset cleanly.');
+  };
+
+  const handleSelectTemplate = (preset: DemoPreset, forceAnalyze?: boolean) => {
+    setWorkspaceMode('analyzer');
+    setSelectedPresetId(preset.id);
+    setRawText(preset.text);
+    setIsEditingSource(true);
+    if (forceAnalyze ?? preferences.autoAnalyzeTemplate) {
+      runAnalyze(preset.text);
+    }
+  };
+
   const sidebarActiveNav: NavSection =
     workspaceMode === 'email'
       ? 'email'
@@ -441,7 +491,7 @@ export default function App() {
       : activeTab === 'questions'
       ? 'questions'
       : activeTab === 'readiness'
-      ? 'readiness'
+      ? readinessFocus
       : 'analyzer';
 
   const handleSelectSidebarNav = (nav: NavSection) => {
@@ -454,7 +504,13 @@ export default function App() {
     else if (nav === 'brief') setActiveTab('brief');
     else if (nav === 'deliverables') setActiveTab('deliverables');
     else if (nav === 'questions') setActiveTab('questions');
-    else if (nav === 'scope_shield' || nav === 'readiness') setActiveTab('readiness');
+    else if (nav === 'scope_shield') {
+      setReadinessFocus('scope_shield');
+      setActiveTab('readiness');
+    } else if (nav === 'readiness') {
+      setReadinessFocus('readiness');
+      setActiveTab('readiness');
+    }
   };
 
   const blockingCount = analysis
@@ -488,10 +544,7 @@ export default function App() {
         onCloseMobile={() => setMobileMenuOpen(false)}
         onOpenSaved={() => setSavedOpen(true)}
         onOpenHistory={() => setHistoryOpen(true)}
-        onScrollToTemplates={() => {
-          setWorkspaceMode('analyzer');
-          window.setTimeout(() => templatesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
-        }}
+        onScrollToTemplates={() => setTemplatesOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAbout={() => setAboutOpen(true)}
       />
@@ -644,7 +697,7 @@ export default function App() {
             <EmailIntegrationView onOpenInAnalyzer={handleOpenFromEmail} onNotify={showToast} />
           </Suspense>
         ) : (
-          <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-4 space-y-4">
+          <div className={`max-w-[1440px] w-full mx-auto px-4 sm:px-6 ${preferences.compactMode ? 'py-2.5 space-y-2.5' : 'py-4 space-y-4'}`}>
             {/* Hero Banner */}
             <section className="no-print rounded-2xl border border-indigo-200/70 dark:border-indigo-500/25 bg-gradient-to-r from-indigo-50 via-white to-violet-50/90 dark:from-navy-900 dark:via-navy-900 dark:to-indigo-950/60 px-5 py-4 flex items-center justify-between gap-4 shadow-sm">
               <div className="space-y-1">
@@ -836,10 +889,19 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* 6 Preset Template Cards */}
-                <div ref={templatesRef} className="space-y-2">
-                  <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    Choose Template (Optional)
+                {/* 6 Featured Template Cards + 108-Template Library Launcher */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      Choose Template (Optional)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTemplatesOpen(true)}
+                      className="text-[11px] font-semibold text-indigo-600 dark:text-cyan-400 hover:underline"
+                    >
+                      Browse All 108 Templates →
+                    </button>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {DEMO_PRESETS.map((p) => {
@@ -849,11 +911,7 @@ export default function App() {
                         <button
                           key={p.id}
                           type="button"
-                          onClick={() => {
-                            setSelectedPresetId(p.id);
-                            setRawText(p.text);
-                            setIsEditingSource(true);
-                          }}
+                          onClick={() => handleSelectTemplate(p)}
                           className={`rounded-xl border p-2 text-left transition flex flex-col justify-between gap-1.5 ${
                             isSel
                               ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-500/15 ring-1 ring-indigo-500/40'
@@ -903,6 +961,7 @@ export default function App() {
                       unclear={analysis.unclear_requirements}
                       contradictions={analysis.contradictions}
                       activeTarget={activeTarget}
+                      highContrast={preferences.highContrastEvidence}
                       onSelectSpan={handleSelectSpan}
                     />
                   )}
@@ -974,7 +1033,13 @@ export default function App() {
                         onClick={() =>
                           copyToClipboard(
                             'Project Brief',
-                            buildMarkdownBrief(analysis, editedSections, deliverables, questions, scopeShield)
+                            buildMarkdownBrief(
+                              analysis,
+                              editedSections,
+                              deliverables,
+                              questions,
+                              preferences.includeScopeShieldInExport ? scopeShield : []
+                            )
                           )
                         }
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -990,16 +1055,22 @@ export default function App() {
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
                           <Download className="w-3.5 h-3.5" />
-                          Export
+                          Export ({preferences.defaultExportFormat.toUpperCase()})
                         </button>
                         {exportMenuOpen && (
-                          <div className="absolute right-0 mt-1 w-44 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-navy-900 shadow-lg p-1 z-30 text-xs">
+                          <div className="absolute right-0 mt-1 w-48 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-navy-900 shadow-lg p-1 z-30 text-xs">
                             <button
                               type="button"
                               onClick={() => {
                                 downloadFile(
                                   'intentlock-project-brief.md',
-                                  buildMarkdownBrief(analysis, editedSections, deliverables, questions, scopeShield),
+                                  buildMarkdownBrief(
+                                    analysis,
+                                    editedSections,
+                                    deliverables,
+                                    questions,
+                                    preferences.includeScopeShieldInExport ? scopeShield : []
+                                  ),
                                   'text/markdown'
                                 );
                                 setExportMenuOpen(false);
@@ -1094,6 +1165,7 @@ export default function App() {
                       <Suspense fallback={<div className="p-4 text-xs text-slate-500">Loading brief editor...</div>}>
                         <BriefEditorTab
                           sections={editedSections}
+                          searchQuery={searchQuery}
                           onChangeSection={(key, content, provenance) =>
                             setEditedSections((prev) =>
                               prev.map((sec) => (sec.key === key ? { ...sec, content, provenance } : sec))
@@ -1111,6 +1183,7 @@ export default function App() {
                       <Suspense fallback={<div className="p-4 text-xs text-slate-500">Loading checklist...</div>}>
                         <DeliverablesTab
                           deliverables={deliverables}
+                          searchQuery={searchQuery}
                           onChange={setDeliverables}
                           onViewEvidence={handleViewEvidence}
                           onCopyDeliverables={() =>
@@ -1124,6 +1197,7 @@ export default function App() {
                       <Suspense fallback={<div className="p-4 text-xs text-slate-500">Loading questionnaire...</div>}>
                         <QuestionnaireTab
                           questions={questions}
+                          searchQuery={searchQuery}
                           onChangeQuestions={setQuestions}
                           onApplyClarifications={applyClarifications}
                           isApplying={isLoading}
@@ -1141,7 +1215,15 @@ export default function App() {
                           scopeShield={scopeShield}
                           auditLog={analysis.verification_audit}
                           riskIndicators={analysis.risk_indicators}
+                          thresholds={thresholds}
+                          searchQuery={searchQuery}
+                          focusSection={readinessFocus}
                           onChangeScopeShield={setScopeShield}
+                          onResetScopeShield={() => {
+                            setScopeShield(analysis.scope_shield);
+                            showToast('Scope Shield clauses reset to generated defaults.');
+                          }}
+                          onCopyScopeShield={(txt) => copyToClipboard('Scope Shield Clauses', txt)}
                           onRecomputeWithThresholds={(t) => {
                             setThresholds(t);
                             runAnalyze(analysis.ingested.raw_text, t);
@@ -1207,13 +1289,22 @@ export default function App() {
           onChangePreferLlm={setPreferLlm}
           persistLocal={persistLocal}
           onChangePersistLocal={setPersistLocal}
+          preferences={preferences}
+          onChangePreferences={handleUpdatePreferences}
           thresholds={thresholds}
           onApplyThresholds={(t) => {
             setThresholds(t);
             if (analysis) runAnalyze(analysis.ingested.raw_text, t);
             else showToast('Updated Readiness Score band thresholds.');
           }}
+          modelStatus={modelStatus}
+          onResetAllLocalData={handleResetAllLocalData}
           onOpenAbout={() => setAboutOpen(true)}
+        />
+        <TemplatesModal
+          open={templatesOpen}
+          onClose={() => setTemplatesOpen(false)}
+          onSelectTemplate={handleSelectTemplate}
         />
       </Suspense>
     </div>

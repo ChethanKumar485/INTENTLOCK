@@ -4,15 +4,21 @@ import { BriefSection } from '../types';
 
 interface Props {
   sections: BriefSection[];
+  searchQuery?: string;
   onChangeSection: (key: string, content: string, provenance: string) => void;
   onResetSections: () => void;
 }
 
 export const BriefEditorTab: React.FC<Props> = ({
   sections,
+  searchQuery = '',
   onChangeSection,
   onResetSections,
 }) => {
+  const q = searchQuery.trim().toLowerCase();
+  const visibleSections = sections.filter(
+    (s) => !q || s.title.toLowerCase().includes(q) || s.content.toLowerCase().includes(q)
+  );
   const provenanceBadgeCls = (prov: string) => {
     if (prov === 'Client Confirmed' || prov === 'User Confirmed' || prov === 'Client Clarification') {
       return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30';
@@ -49,7 +55,7 @@ export const BriefEditorTab: React.FC<Props> = ({
       </div>
 
       <div className="space-y-3">
-        {sections.map((sec) => (
+        {visibleSections.map((sec) => (
           <div
             key={sec.key}
             className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-navy-950/70 p-3.5 space-y-2"

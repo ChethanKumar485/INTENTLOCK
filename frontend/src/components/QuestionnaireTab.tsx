@@ -4,6 +4,7 @@ import { ClarificationQuestion, QuestionPriority } from '../types';
 
 interface Props {
   questions: ClarificationQuestion[];
+  searchQuery?: string;
   onChangeQuestions: (questions: ClarificationQuestion[]) => void;
   onApplyClarifications: () => void;
   isApplying: boolean;
@@ -30,11 +31,13 @@ const GROUPS: Array<{ key: QuestionPriority; title: string; badgeCls: string }> 
 
 export const QuestionnaireTab: React.FC<Props> = ({
   questions,
+  searchQuery = '',
   onChangeQuestions,
   onApplyClarifications,
   isApplying,
   onCopyQuestions,
 }) => {
+  const qLower = searchQuery.trim().toLowerCase();
   const updateQ = (id: string, patch: Partial<ClarificationQuestion>) => {
     onChangeQuestions(questions.map((q) => (q.id === id ? { ...q, ...patch } : q)));
   };
@@ -75,7 +78,14 @@ export const QuestionnaireTab: React.FC<Props> = ({
       </div>
 
       {GROUPS.map((g) => {
-        const items = questions.filter((q) => q.priority === g.key);
+        const items = questions.filter(
+          (q) =>
+            q.priority === g.key &&
+            (!qLower ||
+              q.question.toLowerCase().includes(qLower) ||
+              q.category.toLowerCase().includes(qLower) ||
+              (q.answer || '').toLowerCase().includes(qLower))
+        );
         if (items.length === 0) return null;
         return (
           <div key={g.key} className="space-y-2.5">

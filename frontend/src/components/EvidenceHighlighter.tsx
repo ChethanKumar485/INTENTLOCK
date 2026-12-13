@@ -14,6 +14,7 @@ interface Props {
   unclear: UnclearRequirement[];
   contradictions: ContradictionAlert[];
   activeTarget: EvidenceHighlightTarget | null;
+  highContrast?: boolean;
   onSelectSpan: (target: EvidenceHighlightTarget) => void;
 }
 
@@ -31,6 +32,7 @@ export const EvidenceHighlighter: React.FC<Props> = ({
   unclear,
   contradictions,
   activeTarget,
+  highContrast = false,
   onSelectSpan,
 }) => {
   const activeSpanRef = useRef<HTMLButtonElement | null>(null);
@@ -128,9 +130,15 @@ export const EvidenceHighlighter: React.FC<Props> = ({
 
       const colorCls =
         chosen.kind === 'contradiction'
-          ? 'bg-red-500/20 text-red-950 dark:text-red-100 border-b-2 border-red-500 hover:bg-red-500/30'
+          ? highContrast
+            ? 'bg-red-500/35 text-red-950 dark:text-white border-b-4 border-red-600 font-semibold'
+            : 'bg-red-500/20 text-red-950 dark:text-red-100 border-b-2 border-red-500 hover:bg-red-500/30'
           : chosen.kind === 'unclear'
-          ? 'bg-amber-400/25 text-amber-950 dark:text-amber-100 border-b-2 border-amber-500 hover:bg-amber-400/35'
+          ? highContrast
+            ? 'bg-amber-400/45 text-amber-950 dark:text-white border-b-4 border-amber-600 font-semibold'
+            : 'bg-amber-400/25 text-amber-950 dark:text-amber-100 border-b-2 border-amber-500 hover:bg-amber-400/35'
+          : highContrast
+          ? 'bg-emerald-500/35 text-emerald-950 dark:text-white border-b-4 border-emerald-600 font-semibold'
           : 'bg-emerald-500/20 text-emerald-950 dark:text-emerald-100 border-b-2 border-emerald-500 hover:bg-emerald-500/30';
 
       return (

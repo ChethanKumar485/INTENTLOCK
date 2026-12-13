@@ -417,3 +417,31 @@ export interface AuditLogEntry {
   details: Record<string, unknown>;
   created_at: string;
 }
+
+export interface SavedWorkspaceItem {
+  id: string;
+  title: string;
+  rawText: string;
+  score: number;
+  band: string;
+  savedAt: string;
+  analysis?: AnalysisResponse;
+}
+
+export interface WorkspacePreferences {
+  autoAnalyzeTemplate: boolean;
+  compactMode: boolean;
+  highContrastEvidence: boolean;
+  defaultExportFormat: 'md' | 'json';
+  includeScopeShieldInExport: boolean;
+  includeSourceInExport: boolean;
+}
+
+export const DEFAULT_PREFERENCES: WorkspacePreferences = {
+  autoAnalyzeTemplate: false,
+  compactMode: false,
+  highContrastEvidence: false,
+  defaultExportFormat: 'md',
+  includeScopeShieldInExport: true,
+  includeSourceInExport: true,
+};

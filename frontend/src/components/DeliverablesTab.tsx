@@ -4,6 +4,7 @@ import { DeliverableItem, EvidenceHighlightTarget } from '../types';
 
 interface Props {
   deliverables: DeliverableItem[];
+  searchQuery?: string;
   onChange: (items: DeliverableItem[]) => void;
   onViewEvidence: (target: EvidenceHighlightTarget) => void;
   onCopyDeliverables: () => void;
@@ -11,10 +12,19 @@ interface Props {
 
 export const DeliverablesTab: React.FC<Props> = ({
   deliverables,
+  searchQuery = '',
   onChange,
   onViewEvidence,
   onCopyDeliverables,
 }) => {
+  const q = searchQuery.trim().toLowerCase();
+  const visibleDeliverables = deliverables.filter(
+    (d) =>
+      !q ||
+      d.name.toLowerCase().includes(q) ||
+      d.description.toLowerCase().includes(q) ||
+      d.acceptance_criteria.toLowerCase().includes(q)
+  );
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
 
@@ -103,13 +113,15 @@ export const DeliverablesTab: React.FC<Props> = ({
         </div>
       </div>
 
-      {deliverables.length === 0 ? (
+      {visibleDeliverables.length === 0 ? (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 text-xs text-slate-500">
-          No explicit deliverables detected yet. Add deliverables above or clarify with the client.
+          {deliverables.length === 0
+            ? 'No explicit deliverables detected yet. Add deliverables above or clarify with the client.'
+            : 'No deliverables match your search filter.'}
         </div>
       ) : (
         <div className="space-y-2.5">
-          {deliverables.map((d, idx) => (
+          {visibleDeliverables.map((d, idx) => (
             <div
               key={d.id}
               className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-navy-950/70 p-3.5 space-y-2"

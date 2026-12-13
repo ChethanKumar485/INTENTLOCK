@@ -1,4 +1,4 @@
-"""Scope Shield — Suggested Scope Boundary & Out-of-Scope Clauses."""
+"""Scope Shield — Domain-Aware Suggested Scope Boundary & Out-of-Scope Clauses."""
 
 from __future__ import annotations
 
@@ -94,6 +94,56 @@ def generate_scope_shield(
                 topic="Maintenance & Post-Delivery Support",
                 clause_text="Ongoing feature updates, third-party API breakages, OS/browser updates, and post-handover support require a separate retainer after initial handover.",
                 rationale="Defines a clear termination point for fixed-scope delivery responsibility.",
+            )
+        )
+
+    if project_type == ProjectType.MOBILE_APP:
+        clauses.append(
+            ScopeShieldClause(
+                id="SHIELD-09",
+                topic="App Store Review & Developer Accounts",
+                clause_text="Apple Developer ($99/yr) and Google Play Console accounts must be owned and paid by the client; third-party store approval timelines sit outside delivery SLAs.",
+                rationale="Prevents launch delays or policy rejections from turning into unbilled rework.",
+            )
+        )
+
+    if project_type == ProjectType.AI_AUTOMATION:
+        clauses.append(
+            ScopeShieldClause(
+                id="SHIELD-10",
+                topic="LLM Token Spend & Accuracy Bounds",
+                clause_text="External model API/GPU token costs are billed directly to the client account; accuracy KPIs require a client-approved labeled benchmark dataset prior to sign-off.",
+                rationale="Protects against unbounded inference costs and subjective AI accuracy expectations.",
+            )
+        )
+
+    if project_type in (ProjectType.BUSINESS_MANAGEMENT, ProjectType.SAAS_WEBAPP):
+        clauses.append(
+            ScopeShieldClause(
+                id="SHIELD-11",
+                topic="Legacy Data Migration & Role Freeze",
+                clause_text="Legacy database cleansing or unstructured spreadsheet imports beyond 1 agreed sample schema mapping require a separate data-migration estimate; user roles freeze before implementation.",
+                rationale="Avoids hidden engineering effort from dirty legacy spreadsheets and mid-sprint RBAC changes.",
+            )
+        )
+
+    if project_type == ProjectType.ECOMMERCE:
+        clauses.append(
+            ScopeShieldClause(
+                id="SHIELD-12",
+                topic="Catalog Upload & Tax/Shipping Rules",
+                clause_text="Client provides finalized SKU CSV, pricing, tax jurisdiction rules, and shipping carrier API credentials prior to checkout integration.",
+                rationale="Prevents launch bottlenecks caused by incomplete SKU metadata or regional tax compliance.",
+            )
+        )
+
+    if not is_confirmed("security") or not is_confirmed("accessibility"):
+        clauses.append(
+            ScopeShieldClause(
+                id="SHIELD-13",
+                topic="Formal Compliance & Penetration Audit",
+                clause_text="Formal external penetration testing, SOC 2 / HIPAA / PCI-DSS certification, and WCAG 2.2 AA legal audits are excluded unless explicitly contracted.",
+                rationale="Distinguishes standard secure coding hygiene from certified regulatory compliance engagements.",
             )
         )
 

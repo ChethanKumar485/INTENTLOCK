@@ -1,5 +1,15 @@
-import React, { useState } from 'react';
-import { Activity, Shield, SlidersHorizontal, Terminal } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  Copy,
+  Edit3,
+  Plus,
+  RotateCcw,
+  Shield,
+  ShieldCheck,
+  SlidersHorizontal,
+  Terminal,
+} from 'lucide-react';
 import {
   ReadinessAssessment,
   ScopeShieldClause,
@@ -11,7 +21,16 @@ interface Props {
   scopeShield: ScopeShieldClause[];
   auditLog: VerificationAuditEntry[];
   riskIndicators: string[];
+  thresholds: {
+    not_ready_max: number;
+    clarification_required_max: number;
+    nearly_ready_max: number;
+  };
+  searchQuery?: string;
+  focusSection?: 'readiness' | 'scope_shield';
   onChangeScopeShield: (clauses: ScopeShieldClause[]) => void;
+  onResetScopeShield?: () => void;
+  onCopyScopeShield?: (text: string) => void;
   onRecomputeWithThresholds: (thresholds: {
     not_ready_max: number;
     clarification_required_max: number;
@@ -24,18 +43,93 @@ export const ScopeShieldReadinessTab: React.FC<Props> = ({
   scopeShield,
   auditLog,
   riskIndicators,
+  thresholds,
+  searchQuery = '',
+  focusSection,
   onChangeScopeShield,
+  onResetScopeShield,
+  onCopyScopeShield,
   onRecomputeWithThresholds,
 }) => {
-  const [notReadyMax, setNotReadyMax] = useState(39);
-  const [clarMax, setClarMax] = useState(69);
-  const [nearlyMax, setNearlyMax] = useState(89);
+  const [notReadyMax, setNotReadyMax] = useState(thresholds.not_ready_max);
+  const [clarMax, setClarMax] = useState(thresholds.clarification_required_max);
+  const [nearlyMax, setNearlyMax] = useState(thresholds.nearly_ready_max);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [customTopic, setCustomTopic] = useState('');
+  const [customClause, setCustomClause] = useState('');
+  const [customRationale, setCustomRationale] = useState('');
+  const [showAddCustom, setShowAddCustom] = useState(false);
+
+  useEffect(() => {
+    setNotReadyMax(thresholds.not_ready_max);
+    setClarMax(thresholds.clarification_required_max);
+    setNearlyMax(thresholds.nearly_ready_max);
+  }, [thresholds]);
+
+  useEffect(() => {
+    if (focusSection === 'scope_shield') {
+      document.getElementById('scope-shield-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [focusSection]);
 
   const toggleClause = (id: string, field: 'included' | 'client_confirmed') => {
     onChangeScopeShield(
       scopeShield.map((c) => (c.id === id ? { ...c, [field]: !c[field] } : c))
     );
   };
+
+  const updateClauseText = (id: string, text: string) => {
+    onChangeScopeShield(
+      scopeShield.map((c) => (c.id === id ? { ...c, clause_text: text } : c))
+    );
+  };
+
+  const handleAddCustomClause = () => {
+    if (!customTopic.trim() || !customClause.trim()) return;
+    const next: ScopeShieldClause = {
+      id: `SHIELD-CUSTOM-${Date.now().toString().slice(-4)}`,
+      topic: customTopic.trim(),
+      clause_text: customClause.trim(),
+      rationale:
+        customRationale.trim() || 'User-added boundary clause to protect Phase 1 delivery against scope creep.',
+      label: 'Suggested — Requires Client Approval',
+      client_confirmed: false,
+      included: true,
+    };
+    onChangeScopeShield([...scopeShield, next]);
+    setCustomTopic('');
+    setCustomClause('');
+    setCustomRationale('');
+    setShowAddCustom(false);
+  };
+
+  const buildScopeShieldCopyText = () => {
+    const active = scopeShield.filter((c) => c.included);
+    const lines = [
+      'SCOPE SHIELD — BOUNDARY & EXCLUSION CLAUSES',
+      '(All suggested items require explicit client approval before contracting)',
+      '',
+    ];
+    for (const c of active) {
+      const status = c.client_confirmed ? 'Client Confirmed Exclusion' : c.label;
+      lines.push(`- ${c.topic} [${status}]`);
+      lines.push(`  Clause: ${c.clause_text}`);
+      lines.push(`  Why it matters: ${c.rationale}`);
+    }
+    return lines.join('\n');
+  };
+
+  const q = searchQuery.trim().toLowerCase();
+  const filteredClauses = scopeShield.filter(
+    (c) =>
+      !q ||
+      c.topic.toLowerCase().includes(q) ||
+      c.clause_text.toLowerCase().includes(q) ||
+      c.rationale.toLowerCase().includes(q)
+  );
+  const includedCount = scopeShield.filter((c) => c.included).length;
+  const confirmedExclCount = scopeShield.filter((c) => c.included && c.client_confirmed).length;
 
   const scoreBarCls =
     readiness.score >= 90
@@ -86,7 +180,8 @@ export const ScopeShieldReadinessTab: React.FC<Props> = ({
             {readiness.deductions.map((d, i) => (
               <div key={i} className="text-xs rounded-lg bg-amber-500/5 border border-amber-500/25 p-2.5">
                 <div className="font-medium">
-                  {d.reason} <span className="font-mono text-amber-600 dark:text-amber-400">(-{d.points_deducted} pts)</span>
+                  {d.reason}{' '}
+                  <span className="font-mono text-amber-600 dark:text-amber-400">(-{d.points_deducted} pts)</span>
                 </div>
                 <div className="text-slate-600 dark:text-slate-400 mt-0.5">Action: {d.remediation_action}</div>
               </div>
@@ -96,7 +191,7 @@ export const ScopeShieldReadinessTab: React.FC<Props> = ({
 
         {/* Configurable Thresholds */}
         <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
-          <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-500">
             <span className="inline-flex items-center gap-1">
               <SlidersHorizontal className="w-3.5 h-3.5" />
               Configurable Readiness Band Thresholds
@@ -110,7 +205,7 @@ export const ScopeShieldReadinessTab: React.FC<Props> = ({
                   nearly_ready_max: nearlyMax,
                 })
               }
-              className="px-2.5 py-1 rounded bg-slate-200 dark:bg-slate-800 hover:bg-cyan-600 hover:text-white text-[11px] transition"
+              className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold transition"
             >
               Apply Thresholds
             </button>
@@ -148,18 +243,113 @@ export const ScopeShieldReadinessTab: React.FC<Props> = ({
       </section>
 
       {/* Scope Shield */}
-      <section className="space-y-2.5">
-        <div>
-          <h3 className="text-sm font-semibold flex items-center gap-1.5">
-            <Shield className="w-4 h-4 text-teal-500" />
-            Scope Shield — Suggested Boundary Clauses ({scopeShield.length})
-          </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Every exclusion is explicitly labelled <strong>Suggested — Requires Client Approval</strong> unless confirmed by the client.
+      <section id="scope-shield-section" className="space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold flex items-center gap-1.5">
+              <Shield className="w-4 h-4 text-teal-500" />
+              Scope Shield — Boundary &amp; Change-Order Protection ({includedCount}/{scopeShield.length})
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Every generated exclusion is strictly labelled <strong>Suggested — Requires Client Approval</strong> unless confirmed by your client.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {onCopyScopeShield && (
+              <button
+                type="button"
+                onClick={() => onCopyScopeShield(buildScopeShieldCopyText())}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                Copy Clauses
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowAddCustom((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-teal-600 hover:bg-teal-500 text-white"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Boundary
+            </button>
+            {onResetScopeShield && (
+              <button
+                type="button"
+                onClick={onResetScopeShield}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                title="Reset Scope Shield to generated clauses"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Scope Shield Explainer / Summary Info Box */}
+        <div className="rounded-xl border border-teal-500/30 bg-teal-50/70 dark:bg-teal-950/20 p-3 text-xs space-y-1.5">
+          <div className="font-semibold text-teal-800 dark:text-teal-300 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4" />
+              How Scope Shield Prevents Unbilled Rework
+            </span>
+            <span className="font-mono text-[11px]">
+              {confirmedExclCount} client-confirmed · {includedCount - confirmedExclCount} pending sign-off
+            </span>
+          </div>
+          <p className="text-slate-600 dark:text-slate-300">
+            Clauses are selected based on detected domain type and missing ontology slots (such as unstated revisions, hosting, third-party SaaS fees, content assets, or AI token budgets). Toggle items before exporting your brief or mark items approved once the client agrees in writing.
           </p>
         </div>
+
+        {/* Add Custom Boundary Clause */}
+        {showAddCustom && (
+          <div className="rounded-xl border border-teal-500/40 bg-white dark:bg-navy-950 p-3 space-y-2 text-xs">
+            <div className="font-semibold">Add Custom Boundary Clause (Labelled Suggested — Requires Client Approval)</div>
+            <input
+              type="text"
+              value={customTopic}
+              onChange={(e) => setCustomTopic(e.target.value)}
+              placeholder="Topic (e.g. Custom Payment Gateway / Multi-Language Copy)"
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5"
+            />
+            <textarea
+              rows={2}
+              value={customClause}
+              onChange={(e) => setCustomClause(e.target.value)}
+              placeholder="Boundary clause wording..."
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5"
+            />
+            <input
+              type="text"
+              value={customRationale}
+              onChange={(e) => setCustomRationale(e.target.value)}
+              placeholder="Rationale / risk avoided (optional)"
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAddCustom(false)}
+                className="px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleAddCustomClause}
+                disabled={!customTopic.trim() || !customClause.trim()}
+                className="px-3 py-1 rounded-lg bg-teal-600 text-white font-semibold disabled:opacity-45"
+              >
+                Save Clause
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="space-y-2">
-          {scopeShield.map((clause) => (
+          {filteredClauses.map((clause) => (
             <div
               key={clause.id}
               className={`rounded-xl border p-3 text-xs space-y-1.5 ${
@@ -175,7 +365,7 @@ export const ScopeShieldReadinessTab: React.FC<Props> = ({
                     checked={clause.included}
                     onChange={() => toggleClause(clause.id, 'included')}
                     aria-label={`Include ${clause.topic}`}
-                    className="accent-cyan-500"
+                    className="accent-teal-600"
                   />
                   <span className="font-semibold text-slate-900 dark:text-slate-100">{clause.topic}</span>
                 </div>
@@ -196,10 +386,29 @@ export const ScopeShieldReadinessTab: React.FC<Props> = ({
                   >
                     {clause.client_confirmed ? 'Revert to Suggested' : 'Mark Client Approved'}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingId(editingId === clause.id ? null : clause.id)}
+                    className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
+                    title="Edit clause wording"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
-              <p className="text-slate-700 dark:text-slate-300">{clause.clause_text}</p>
-              <p className="text-[11px] text-slate-500">{clause.rationale}</p>
+              {editingId === clause.id ? (
+                <textarea
+                  rows={2}
+                  value={clause.clause_text}
+                  onChange={(e) => updateClauseText(clause.id, e.target.value)}
+                  className="w-full rounded-lg border border-indigo-400 bg-slate-50 dark:bg-navy-900 p-2 text-xs"
+                />
+              ) : (
+                <p className="text-slate-700 dark:text-slate-300">{clause.clause_text}</p>
+              )}
+              <p className="text-[11px] text-slate-500">
+                <strong>Why it protects scope:</strong> {clause.rationale}
+              </p>
             </div>
           ))}
         </div>
