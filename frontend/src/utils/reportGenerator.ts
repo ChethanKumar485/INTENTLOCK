@@ -50,18 +50,29 @@ export async function getEmbeddedLogoSrc(): Promise<string> {
   return typeof window !== 'undefined' ? `${window.location.origin}/logo-mark.png` : '/logo-mark.png';
 }
 
+export type ReportScope = 'full' | 'brief' | 'deliverables' | 'questions' | 'scope_shield';
+
 export interface StandardReportOptions {
   analysis: AnalysisResponse;
   sections: BriefSection[];
   deliverables: DeliverableItem[];
   questions: ClarificationQuestion[];
   scopeShield: ScopeShieldClause[];
+  reportScope?: ReportScope;
   includeScopeShield?: boolean;
   includeSourceRequest?: boolean;
   emailContext?: EmailSourceContext | null;
   reportSubtitle?: string;
   logoSrc?: string;
 }
+
+const DEFAULT_SUBTITLE_BY_SCOPE: Record<ReportScope, string> = {
+  full: 'Standard Project Brief & Scope Verification Report',
+  brief: 'Project Brief & Provenance Report',
+  deliverables: 'Deliverables & Acceptance Criteria Report',
+  questions: 'Client Clarification Questionnaire Report',
+  scope_shield: 'Scope Shield & Boundary Clauses Report',
+};
 
 function bandStyle(band: AnalysisResponse['readiness']['band']): { bg: string; fg: string; border: string } {
   if (band === 'Ready for Human Review') {
@@ -97,10 +108,11 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
     deliverables,
     questions,
     scopeShield,
+    reportScope = 'full',
     includeScopeShield = true,
     includeSourceRequest = true,
     emailContext,
-    reportSubtitle = 'Standard Project Brief & Scope Verification Report',
+    reportSubtitle = DEFAULT_SUBTITLE_BY_SCOPE[reportScope],
     logoSrc = '/logo-mark.png',
   } = opts;
 
@@ -117,7 +129,56 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
 
   const bandColors = bandStyle(analysis.readiness.band);
   const openBlockingCount = questions.filter((q) => q.priority === 'blocking' && !q.answer?.trim()).length;
-  const activeClauses = includeScopeShield ? scopeShield.filter((c) => c.included) : [];
+  const completedDeliv = deliverables.filter((d) => d.completed).length;
+  const definedAcCount = deliverables.filter(
+    (d) => d.acceptance_criteria && !d.acceptance_criteria.toLowerCase().includes('pending')
+  ).length;
+  const answeredQs = questions.filter((q) => q.answer && q.answer.trim().length > 0).length;
+  const briefClientConfirmed = sections.filter((s) => s.provenance === 'Client Confirmed').length;
+  const briefUserEdited = sections.filter((s) => s.provenance.startsWith('User')).length;
+  const briefMissing = sections.filter((s) => s.provenance.includes('Missing')).length;
+  const activeClauses = scopeShield.filter((c) => c.included);
+  const confirmedClauses = activeClauses.filter((c) => c.client_confirmed).length;
+
+  const kpiCardsHtml =
+    reportScope === 'brief'
+      ? `
+        <div class="kpi-cell"><div class="k-num" style="color:#4f46e5;">${sections.length}</div><div class="k-lbl">Brief Sections</div></div>
+        <div class="kpi-cell"><div class="k-num" style="color:#059669;">${briefClientConfirmed}</div><div class="k-lbl">Client Confirmed</div></div>
+        <div class="kpi-cell"><div class="k-num" style="color:#0891b2;">${briefUserEdited}</div><div class="k-lbl">User Edited</div></div>
+        <div class="kpi-cell"><div class="k-num" style="color:#e11d48;">${briefMissing}</div><div class="k-lbl">Missing [TBC]</div></div>`
+      : reportScope === 'deliverables'
+      ? `
+        <div class="kpi-cell"><div class="k-num" style="color:#4f46e5;">${deliverables.length}</div><div class="k-lbl">Deliverables</div></div>
+        <div class="kpi-cell"><div class="k-num" style="color:#059669;">${completedDeliv}</div><div class="k-lbl">Completed</div></div>
+        <div class="kpi-cell"><div class="k-num" style="color:#0891b2;">${definedAcCount}</div><div class="k-lbl">AC Defined</div></div>
+        <div class="kpi-cell"><div class="k-num" style="color:#d97706;">${deliverables.length - definedAcCount}</div><div class="k-lbl">Pending AC</div></div>`
+      : reportScope === 'questions'
+      ? `
+        <div class="kpi-cell"><div class="k-num" style="color:#4f46e5;">${questions.length}</div><div class="k-lbl">Total Questions</div></div>
+        <div class="kpi-cell"><div class="k-num" style="color:#e11d48;">${openBlockingCount}</div><div class="k-lbl">Open Blocking</div></div>
+        <div class="kpi-cell"><div class="k-num" style="color:#059669;">${answeredQs}</div><div class="k-lbl">Answered</div></div>
+        <div class="kpi-cell"><div class="k-num" style="color:#d97706;">${questions.length - answeredQs}</div><div class="k-lbl">Remaining</div></div>`
+      : reportScope === 'scope_shield'
+      ? `
+        <div class="kpi-cell"><div class="k-num" style="color:#4f46e5;">${activeClauses.length}</div><div class="k-lbl">Active Clauses</div></div>
+        <div class="kpi-cell"><div class="k-num" style="color:#059669;">${confirmedClauses}</div><div class="k-lbl">Client Confirmed</div></div>
+        <div class="kpi-cell"><div class="k-num" style="color:#d97706;">${activeClauses.length - confirmedClauses}</div><div class="k-lbl">Pending Approval</div></div>
+        <div class="kpi-cell"><div class="k-num" style="color:#e11d48;">${analysis.risk_indicators.length}</div><div class="k-lbl">Risk Indicators</div></div>`
+      : `
+        <div class="kpi-cell"><div class="k-num" style="color:#059669;">${analysis.confirmed_requirements.length}</div><div class="k-lbl">Confirmed</div></div>
+        <div class="kpi-cell"><div class="k-num" style="color:#d97706;">${analysis.unclear_requirements.length}</div><div class="k-lbl">Unclear</div></div>
+        <div class="kpi-cell"><div class="k-num" style="color:#e11d48;">${analysis.missing_requirements.length}</div><div class="k-lbl">Missing [TBC]</div></div>
+        <div class="kpi-cell"><div class="k-num" style="color:#4f46e5;">${openBlockingCount}</div><div class="k-lbl">Open Blocking Qs</div></div>`;
+
+  const riskRows = (analysis.risk_indicators || [])
+    .map(
+      (r) => `
+      <tr>
+        <td class="mono nowrap">${escapeHtml(r)}</td>
+      </tr>`
+    )
+    .join('');
 
   const confirmedRows = analysis.confirmed_requirements
     .map(
@@ -609,12 +670,7 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
           </span>
         </div>
         <div>
-          <div class="kpi-grid">
-            <div class="kpi-cell"><div class="k-num" style="color:#059669;">${analysis.confirmed_requirements.length}</div><div class="k-lbl">Confirmed</div></div>
-            <div class="kpi-cell"><div class="k-num" style="color:#d97706;">${analysis.unclear_requirements.length}</div><div class="k-lbl">Unclear</div></div>
-            <div class="kpi-cell"><div class="k-num" style="color:#e11d48;">${analysis.missing_requirements.length}</div><div class="k-lbl">Missing [TBC]</div></div>
-            <div class="kpi-cell"><div class="k-num" style="color:#4f46e5;">${openBlockingCount}</div><div class="k-lbl">Open Blocking Qs</div></div>
-          </div>
+          <div class="kpi-grid">${kpiCardsHtml}</div>
           <div style="font-size:11.5px;color:#334155;">${escapeHtml(analysis.readiness.summary)}</div>
         </div>
       </div>
@@ -623,6 +679,9 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
         <strong>Verification Policy:</strong> ${escapeHtml(analysis.readiness.disclaimer)}
       </div>
 
+      ${
+        reportScope === 'full'
+          ? `
       ${
         includeSourceRequest
           ? `
@@ -696,6 +755,78 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
         <thead><tr><th>Deduction</th><th>Reason</th><th>Recommended Action</th></tr></thead>
         <tbody>${deductionRows}</tbody>
       </table>`
+          : ''
+      }`
+          : ''
+      }
+
+      ${
+        reportScope === 'brief'
+          ? `
+      <h2 class="sec-title">1. Structured Project Brief Sections (${sections.length})</h2>
+      <div class="brief-grid">${briefBlocks}</div>
+      ${
+        includeSourceRequest
+          ? `
+      <h2 class="sec-title">2. Original Client Request Reference (Immutable)</h2>
+      <div class="source-box">${escapeHtml(analysis.ingested.raw_text)}</div>`
+          : ''
+      }`
+          : ''
+      }
+
+      ${
+        reportScope === 'deliverables'
+          ? `
+      <h2 class="sec-title">Deliverables Checklist &amp; Acceptance Criteria (${deliverables.length})</h2>
+      ${
+        deliverables.length > 0
+          ? `<table>
+          <thead><tr><th>#</th><th>Status</th><th>Deliverable</th><th>Requirement Source</th><th>Acceptance Criteria</th><th>Dependencies</th></tr></thead>
+          <tbody>${deliverableRows}</tbody>
+        </table>`
+          : '<p class="muted">No deliverables generated yet.</p>'
+      }`
+          : ''
+      }
+
+      ${
+        reportScope === 'questions'
+          ? `
+      <h2 class="sec-title">Prioritized Client Clarification Questionnaire (${questions.length})</h2>
+      ${
+        questions.length > 0
+          ? `<table>
+          <thead><tr><th>#</th><th>Priority</th><th>Impact</th><th>Clarification Question &amp; Recorded Answer</th></tr></thead>
+          <tbody>${questionRows}</tbody>
+        </table>`
+          : '<p class="muted">No clarification questions generated yet.</p>'
+      }`
+          : ''
+      }
+
+      ${
+        reportScope === 'scope_shield'
+          ? `
+      <h2 class="sec-title">Scope Shield &amp; Boundary Clauses (${activeClauses.length})</h2>
+      ${
+        activeClauses.length > 0
+          ? `<table>
+          <thead><tr><th>Topic</th><th>Approval Status</th><th>Boundary Clause &amp; Rationale</th></tr></thead>
+          <tbody>${shieldRows}</tbody>
+        </table>`
+          : '<p class="muted">No Scope Shield clauses currently selected for export.</p>'
+      }
+      ${
+        analysis.risk_indicators.length > 0
+          ? `
+      <h2 class="sec-title">Active Scope Risk Indicators (${analysis.risk_indicators.length})</h2>
+      <table>
+        <thead><tr><th>Detected Risk Indicator</th></tr></thead>
+        <tbody>${riskRows}</tbody>
+      </table>`
+          : ''
+      }`
           : ''
       }
 

@@ -140,6 +140,70 @@ export function buildQuestionnaireEmailBody(
   return lines.join('\n').trim();
 }
 
+export function buildScopedMarkdownReport(
+  scope: 'brief' | 'deliverables' | 'questions' | 'scope_shield',
+  data: AnalysisResponse,
+  sections: BriefSection[],
+  deliverables: DeliverableItem[],
+  questions: ClarificationQuestion[],
+  scopeShield: ScopeShieldClause[]
+): string {
+  const header = [
+    `# IntentLock — ${
+      scope === 'brief'
+        ? 'Project Brief Report'
+        : scope === 'deliverables'
+        ? 'Deliverables Checklist Report'
+        : scope === 'questions'
+        ? 'Client Clarification Questionnaire Report'
+        : 'Scope Shield & Boundaries Report'
+    }: ${data.brief.project_title}`,
+    '',
+    `> **Prepared by:** IntentLock (Team Asterisk) | **Generated:** ${new Date().toISOString()} | **Readiness:** ${data.readiness.score}/100 (${data.readiness.band})`,
+    '',
+  ];
+
+  if (scope === 'brief') {
+    for (const sec of sections) {
+      header.push(`## ${sec.title}`);
+      header.push(`*Provenance: ${sec.provenance}*`);
+      header.push('');
+      header.push(sec.content);
+      header.push('');
+    }
+  } else if (scope === 'deliverables') {
+    header.push(`## Deliverables Checklist (${deliverables.length})`);
+    header.push('');
+    for (const d of deliverables) {
+      const chk = d.completed ? 'x' : ' ';
+      header.push(`- [${chk}] **${d.name}** — *${d.provenance}*`);
+      header.push(`  - Source: ${d.requirement_source}${d.evidence_quote ? ` (\`"${d.evidence_quote}"\`)` : ''}`);
+      header.push(`  - Acceptance Criteria: ${d.acceptance_criteria}`);
+      header.push(`  - Dependencies: ${d.dependencies}`);
+    }
+  } else if (scope === 'questions') {
+    header.push(`## Prioritized Client Clarification Questions (${questions.length})`);
+    header.push('');
+    for (const q of questions) {
+      header.push(`- **[${q.priority.toUpperCase()} · ${q.impact_area}]** ${q.question}`);
+      if (q.answer?.trim()) {
+        header.push(`  - *Client Clarification:* ${q.answer.trim()}`);
+      }
+    }
+  } else {
+    header.push('## Scope Shield (Boundary Clauses)');
+    header.push('');
+    for (const s of scopeShield.filter((c) => c.included)) {
+      const tag = s.client_confirmed ? 'Client Confirmed' : s.label;
+      header.push(`- **[${tag}] ${s.topic}:** ${s.clause_text}`);
+      header.push(`  - *Rationale:* ${s.rationale}`);
+    }
+  }
+
+  header.push('', '---', `*${data.readiness.disclaimer}*`);
+  return header.join('\n');
+}
+
 export function buildDeliverablesText(deliverables: DeliverableItem[]): string {
   return deliverables
     .map(

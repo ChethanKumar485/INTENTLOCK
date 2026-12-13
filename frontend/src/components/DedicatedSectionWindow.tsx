@@ -31,6 +31,7 @@ import {
   buildDeliverablesText,
   buildMarkdownBrief,
   buildQuestionnaireText,
+  buildScopedMarkdownReport,
   downloadFile,
 } from '../utils/exporters';
 import { downloadStandardReport, printStandardReport } from '../utils/reportGenerator';
@@ -246,24 +247,31 @@ export const DedicatedSectionWindow: React.FC<DedicatedSectionWindowProps> = ({
                       deliverables,
                       questions,
                       scopeShield,
+                      reportScope: kind,
                       includeScopeShield: includeScopeShieldInExport,
                       emailContext,
                       filenamePrefix: `intentlock-${kind}-report`,
                       reportSubtitle: meta.title,
                     });
-                    onCopyText('Standard Report', `Downloaded IntentLock ${meta.title} report with logo.`);
+                    onCopyText('Window Report', `Downloaded ${meta.title} report with IntentLock logo.`);
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-cyan-600 to-indigo-600 hover:opacity-95 text-white shadow-sm transition"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  Download Report
+                  {kind === 'brief'
+                    ? 'Brief Report'
+                    : kind === 'deliverables'
+                    ? 'Deliverables Report'
+                    : kind === 'questions'
+                    ? 'Questions Report'
+                    : 'Scope Shield Report'}
                 </button>
                 <button
                   type="button"
                   onClick={() =>
                     downloadFile(
-                      `intentlock-${kind}.md`,
-                      buildMarkdownBrief(analysis, editedSections, deliverables, questions, exportBriefList),
+                      `intentlock-${kind}-report.md`,
+                      buildScopedMarkdownReport(kind, analysis, editedSections, deliverables, questions, scopeShield),
                       'text/markdown'
                     )
                   }
@@ -305,6 +313,7 @@ export const DedicatedSectionWindow: React.FC<DedicatedSectionWindowProps> = ({
                       deliverables,
                       questions,
                       scopeShield,
+                      reportScope: kind,
                       includeScopeShield: includeScopeShieldInExport,
                       emailContext,
                       reportSubtitle: meta.title,
