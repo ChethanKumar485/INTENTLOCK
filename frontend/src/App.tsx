@@ -52,6 +52,7 @@ import {
   buildQuestionnaireText,
   downloadFile,
 } from './utils/exporters';
+import { downloadStandardReport, printStandardReport } from './utils/reportGenerator';
 
 const AboutModal = lazy(() => import('./components/AboutModal').then((m) => ({ default: m.AboutModal })));
 const BriefEditorTab = lazy(() =>
@@ -1199,10 +1200,31 @@ export default function App() {
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
                           <Download className="w-3.5 h-3.5" />
-                          Export ({preferences.defaultExportFormat.toUpperCase()})
+                          Export Report
                         </button>
                         {exportMenuOpen && (
-                          <div className="absolute right-0 mt-1 w-48 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-navy-900 shadow-lg p-1 z-30 text-xs">
+                          <div className="absolute right-0 mt-1 w-60 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-navy-900 shadow-xl p-1.5 z-30 text-xs space-y-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                downloadStandardReport({
+                                  analysis,
+                                  sections: editedSections,
+                                  deliverables,
+                                  questions,
+                                  scopeShield,
+                                  includeScopeShield: preferences.includeScopeShieldInExport,
+                                  includeSourceRequest: preferences.includeSourceInExport,
+                                  emailContext: emailSourceContext,
+                                });
+                                setExportMenuOpen(false);
+                                showToast('Downloaded Standard Branded Report (.html with IntentLock logo).');
+                              }}
+                              className="w-full text-left px-2.5 py-2 rounded-lg bg-indigo-50/80 dark:bg-indigo-500/15 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 flex items-center gap-2 font-semibold text-indigo-700 dark:text-cyan-300"
+                            >
+                              <FileText className="w-3.5 h-3.5 text-indigo-600 dark:text-cyan-400 shrink-0" />
+                              Standard Report (.html / Logo)
+                            </button>
                             <button
                               type="button"
                               onClick={() => {
@@ -1221,7 +1243,7 @@ export default function App() {
                               }}
                               className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
                             >
-                              <FileText className="w-3.5 h-3.5 text-indigo-500" />
+                              <FileText className="w-3.5 h-3.5 text-slate-500" />
                               Export Markdown (.md)
                             </button>
                             <button
@@ -1245,11 +1267,22 @@ export default function App() {
 
                       <button
                         type="button"
-                        onClick={() => window.print()}
+                        onClick={() =>
+                          printStandardReport({
+                            analysis,
+                            sections: editedSections,
+                            deliverables,
+                            questions,
+                            scopeShield,
+                            includeScopeShield: preferences.includeScopeShieldInExport,
+                            includeSourceRequest: preferences.includeSourceInExport,
+                            emailContext: emailSourceContext,
+                          })
+                        }
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm"
                       >
                         <Printer className="w-3.5 h-3.5" />
-                        Print
+                        Print / PDF
                       </button>
                     </div>
                   )}

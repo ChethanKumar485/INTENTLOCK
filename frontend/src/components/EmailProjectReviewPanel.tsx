@@ -24,6 +24,7 @@ import {
   SyncedProjectSummary,
 } from '../types';
 import { buildMarkdownBrief, buildQuestionnaireText, downloadFile } from '../utils/exporters';
+import { downloadStandardReport } from '../utils/reportGenerator';
 import { SendQuestionsEmailModal } from './SendQuestionsEmailModal';
 
 const EMAIL_CATEGORIES = [
@@ -141,6 +142,22 @@ export const EmailProjectReviewPanel: React.FC<EmailProjectReviewPanelProps> = (
     onNotify('Client clarification questions copied.');
   };
 
+  const exportStandardReport = async () => {
+    if (!analysis) return;
+    const activeSections = briefSections.length ? briefSections : analysis.brief.sections;
+    await downloadStandardReport({
+      analysis,
+      sections: activeSections,
+      deliverables: analysis.deliverables,
+      questions: analysis.questions,
+      scopeShield: analysis.scope_shield,
+      emailContext: emailSourceContext,
+      filenamePrefix: `intentlock-email-report`,
+      reportSubtitle: 'Synchronized Client Email — Standard Brief Report',
+    });
+    onNotify('Downloaded Standard Branded Report (.html with IntentLock logo).');
+  };
+
   const exportMarkdown = () => {
     if (!analysis) return;
     const activeSections = briefSections.length ? briefSections : analysis.brief.sections;
@@ -245,6 +262,15 @@ export const EmailProjectReviewPanel: React.FC<EmailProjectReviewPanelProps> = (
             >
               <Copy className="w-3.5 h-3.5" />
               Copy Brief
+            </button>
+            <button
+              type="button"
+              onClick={exportStandardReport}
+              disabled={!analysis}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-indigo-400/50 bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-cyan-300 hover:opacity-90 disabled:opacity-40"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Report
             </button>
             <button
               type="button"

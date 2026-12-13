@@ -437,9 +437,10 @@ export const SettingsModal: React.FC<{
               </div>
               <select
                 value={preferences.defaultExportFormat}
-                onChange={(e) => setPref('defaultExportFormat', e.target.value as 'md' | 'json')}
+                onChange={(e) => setPref('defaultExportFormat', e.target.value as 'html' | 'md' | 'json')}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-navy-950 px-2 py-1 text-xs"
               >
+                <option value="html">Standard Branded Report (.html)</option>
                 <option value="md">Markdown (.md)</option>
                 <option value="json">Structured JSON (.json)</option>
               </select>

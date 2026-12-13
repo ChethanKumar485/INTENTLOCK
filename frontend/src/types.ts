@@ -445,7 +445,7 @@ export interface WorkspacePreferences {
   autoAnalyzeTemplate: boolean;
   compactMode: boolean;
   highContrastEvidence: boolean;
-  defaultExportFormat: 'md' | 'json';
+  defaultExportFormat: 'html' | 'md' | 'json';
   includeScopeShieldInExport: boolean;
   includeSourceInExport: boolean;
 }
@@ -454,7 +454,7 @@ export const DEFAULT_PREFERENCES: WorkspacePreferences = {
   autoAnalyzeTemplate: false,
   compactMode: false,
   highContrastEvidence: false,
-  defaultExportFormat: 'md',
+  defaultExportFormat: 'html',
   includeScopeShieldInExport: true,
   includeSourceInExport: true,
 };

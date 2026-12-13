@@ -33,6 +33,7 @@ import {
   buildQuestionnaireText,
   downloadFile,
 } from '../utils/exporters';
+import { downloadStandardReport, printStandardReport } from '../utils/reportGenerator';
 
 const BriefEditorTab = lazy(() =>
   import('./BriefEditorTab').then((m) => ({ default: m.BriefEditorTab }))
@@ -238,6 +239,27 @@ export const DedicatedSectionWindow: React.FC<DedicatedSectionWindowProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => {
+                    downloadStandardReport({
+                      analysis,
+                      sections: editedSections,
+                      deliverables,
+                      questions,
+                      scopeShield,
+                      includeScopeShield: includeScopeShieldInExport,
+                      emailContext,
+                      filenamePrefix: `intentlock-${kind}-report`,
+                      reportSubtitle: meta.title,
+                    });
+                    onCopyText('Standard Report', `Downloaded IntentLock ${meta.title} report with logo.`);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-cyan-600 to-indigo-600 hover:opacity-95 text-white shadow-sm transition"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download Report
+                </button>
+                <button
+                  type="button"
                   onClick={() =>
                     downloadFile(
                       `intentlock-${kind}.md`,
@@ -247,8 +269,8 @@ export const DedicatedSectionWindow: React.FC<DedicatedSectionWindowProps> = ({
                   }
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-navy-950 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  Export .MD
+                  <FileText className="w-3.5 h-3.5" />
+                  .MD
                 </button>
                 <button
                   type="button"
@@ -276,11 +298,22 @@ export const DedicatedSectionWindow: React.FC<DedicatedSectionWindowProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() =>
+                    printStandardReport({
+                      analysis,
+                      sections: editedSections,
+                      deliverables,
+                      questions,
+                      scopeShield,
+                      includeScopeShield: includeScopeShieldInExport,
+                      emailContext,
+                      reportSubtitle: meta.title,
+                    })
+                  }
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white shadow-sm"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  Print
+                  Print / PDF
                 </button>
               </>
             )}
