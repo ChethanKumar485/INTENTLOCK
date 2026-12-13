@@ -24,6 +24,7 @@ import {
   EmailDashboardMetrics,
   EmailProvider,
   EmailProvidersResponse,
+  EmailSourceContext,
   SyncedEmailDetail,
   SyncedEmailSummary,
   SyncedProjectDetail,
@@ -45,7 +46,11 @@ async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
 }
 
 interface EmailIntegrationViewProps {
-  onOpenInAnalyzer: (rawText: string, analysis?: AnalysisResponse) => void;
+  onOpenInAnalyzer: (
+    rawText: string,
+    analysis?: AnalysisResponse,
+    emailContext?: EmailSourceContext
+  ) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -82,6 +87,7 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
 
   const [subView, setSubView] = useState<'inbox' | 'projects' | 'audit'>('inbox');
   const [emailHint, setEmailHint] = useState('');
+  const [includeSendScope, setIncludeSendScope] = useState(true);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [senderFilter, setSenderFilter] = useState('');
@@ -206,11 +212,19 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
     }
   };
 
-  const handleConnectOAuth = async (provider: EmailProvider) => {
+  const handleConnectOAuth = async (
+    provider: EmailProvider,
+    sendOverride?: boolean,
+    hintOverride?: string
+  ) => {
     setErrorBanner(null);
     const res = await apiFetch('/api/email/oauth/start', {
       method: 'POST',
-      body: JSON.stringify({ provider, email_hint: emailHint.trim() }),
+      body: JSON.stringify({
+        provider,
+        email_hint: (hintOverride ?? emailHint).trim(),
+        include_send: sendOverride ?? includeSendScope,
+      }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -467,6 +481,19 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
           </div>
         </div>
 
+        <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={includeSendScope}
+            onChange={(e) => setIncludeSendScope(e.target.checked)}
+            className="accent-cyan-500 rounded"
+          />
+          <span>
+            Also authorize sending clarification replies (<code className="font-mono">gmail.send</code> /{' '}
+            <code className="font-mono">Mail.Send</code>) so you can send Questions directly to client emails
+          </span>
+        </label>
+
         {showSetupGuide && providersInfo && (
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-navy-950 p-3.5 text-xs space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -605,11 +632,11 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleConnectOAuth(acc.provider)}
+                    onClick={() => handleConnectOAuth(acc.provider, true, acc.email_address)}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    Reconnect
+                    {acc.can_send ? 'Reconnect' : 'Grant Send & Reconnect'}
                   </button>
                   <button
                     type="button"

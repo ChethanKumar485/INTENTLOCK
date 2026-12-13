@@ -15,11 +15,14 @@ from app.db.database import get_db
 from app.db.repository import WorkspaceRepository
 from app.email.http_client import EmailAPIError
 from app.email.oauth import (
+    account_has_send_scope,
     build_authorize_url,
     exchange_code_for_tokens,
     get_provider_configs,
+    refresh_oauth_token,
     revoke_provider_token,
 )
+from app.email.providers import send_provider_email
 from app.email.security import (
     SecretDecryptionError,
     encryption_status_report,
@@ -34,6 +37,7 @@ from app.models.email_schemas import (
     MatchResolutionRequest,
     OAuthStartRequest,
     RetryFailedRequest,
+    SendQuestionsEmailRequest,
     SyncTriggerRequest,
 )
 
@@ -171,6 +175,7 @@ async def start_oauth_flow(payload: OAuthStartRequest, request: Request, respons
             state=state,
             code_challenge=code_challenge,
             email_hint=payload.email_hint,
+            include_send=payload.include_send,
         )
     except EmailAPIError as exc:
         raise HTTPException(status_code=exc.status_code or 503, detail=str(exc)) from exc
@@ -425,3 +430,137 @@ async def get_project_detail(project_id: str, request: Request) -> Dict[str, Any
 async def list_audit_logs(request: Request, response: Response) -> Dict[str, Any]:
     user_id, _ = _resolve_or_create_session(request, response)
     return {"logs": _repo().list_audit_logs(user_id)}
+
+
+@email_router.post("/api/email/send-questions")
+async def send_clarification_questions_email(
+    payload: SendQuestionsEmailRequest,
+    request: Request,
+) -> Dict[str, Any]:
+    """Directly email clarification questions from the developer's connected account to the client."""
+    user_id = _require_existing_session(request)
+    repo = _repo()
+
+    synced_detail = None
+    if payload.synced_email_id:
+        synced_detail = repo.get_synced_email_detail(user_id, payload.synced_email_id)
+        if not synced_detail:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Referenced synced client email not found.")
+
+    to_email = (payload.to_email or (synced_detail["sender_email"] if synced_detail else "")).strip()
+    if not to_email or "@" not in to_email or "." not in to_email.split("@")[-1]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A valid client recipient email address is required.",
+        )
+
+    accounts = repo.list_email_accounts(user_id)
+    if not accounts:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No connected developer email account found. Connect Gmail or Outlook in Email Sync first.",
+        )
+
+    target_account_id = payload.account_id
+    if not target_account_id and synced_detail:
+        target_account_id = synced_detail.get("account_id")
+    if not target_account_id:
+        send_ready = [a for a in accounts if a.get("can_send") and a.get("status") == "connected"]
+        target_account_id = (send_ready[0] if send_ready else accounts[0])["id"]
+
+    try:
+        acc = repo.get_email_account(user_id, target_account_id, include_secrets=True)
+    except SecretDecryptionError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    if not acc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Selected developer email account not found.")
+
+    if not account_has_send_scope(acc["provider"], acc.get("scopes") or []):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "SEND_SCOPE_REQUIRED",
+                "provider": acc["provider"],
+                "account_id": acc["id"],
+                "email_address": acc["email_address"],
+                "message": (
+                    f"Connected mailbox {acc['email_address']} currently has read-only access. "
+                    "Authorize Send permission once to email clarification questions directly."
+                ),
+            },
+        )
+
+    thread_id = payload.thread_id or (synced_detail.get("provider_thread_id") if synced_detail else None)
+    in_reply_to = payload.in_reply_to or (synced_detail.get("internet_message_id") if synced_detail else None)
+
+    async def refresh_fn() -> str:
+        refreshed = await refresh_oauth_token(acc["provider"], acc.get("refresh_token", ""))
+        repo.update_account_tokens(
+            user_id=user_id,
+            account_id=acc["id"],
+            access_token=refreshed["access_token"],
+            refresh_token=refreshed.get("refresh_token"),
+            token_expires_at=refreshed["expires_at"],
+        )
+        return refreshed["access_token"]
+
+    try:
+        sent_meta = await send_provider_email(
+            provider=acc["provider"],
+            access_token=acc["access_token"],
+            refresh_fn=refresh_fn,
+            from_email=acc["email_address"],
+            from_name=acc.get("display_name") or "",
+            to_email=to_email,
+            subject=payload.subject,
+            body_text=payload.body_text,
+            thread_id=thread_id,
+            in_reply_to=in_reply_to,
+        )
+    except EmailAPIError as exc:
+        if exc.status_code == 403 or "insufficient" in str(exc).lower():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "SEND_SCOPE_REQUIRED",
+                    "provider": acc["provider"],
+                    "account_id": acc["id"],
+                    "email_address": acc["email_address"],
+                    "message": (
+                        f"{acc['provider'].title()} rejected sending due to missing send permission on {acc['email_address']}. "
+                        "Authorize Send permission and try again."
+                    ),
+                },
+            ) from exc
+        raise HTTPException(status_code=exc.status_code or 502, detail=str(exc)) from exc
+
+    from datetime import datetime, timezone
+
+    sent_at = datetime.now(timezone.utc).isoformat()
+    repo.record_audit_event(
+        user_id=user_id,
+        actor=user_id,
+        action="QUESTIONS_SENT_TO_CLIENT",
+        resource_type="email_account",
+        resource_id=acc["id"],
+        details={
+            "from_email": acc["email_address"],
+            "to_email": to_email,
+            "subject": payload.subject,
+            "synced_email_id": payload.synced_email_id,
+            "question_count": len(payload.question_ids),
+            "provider_message_id": sent_meta.get("provider_message_id", ""),
+        },
+    )
+
+    return {
+        "status": "sent",
+        "provider": acc["provider"],
+        "from_email": acc["email_address"],
+        "to_email": to_email,
+        "subject": payload.subject,
+        "provider_message_id": sent_meta.get("provider_message_id", ""),
+        "thread_id": sent_meta.get("thread_id", ""),
+        "sent_at": sent_at,
+    }

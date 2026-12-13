@@ -1,14 +1,16 @@
 import React from 'react';
-import { Copy, MessageSquareText, RefreshCw } from 'lucide-react';
-import { ClarificationQuestion, QuestionPriority } from '../types';
+import { Copy, MessageSquareText, RefreshCw, Send } from 'lucide-react';
+import { ClarificationQuestion, EmailSourceContext, QuestionPriority } from '../types';
 
 interface Props {
   questions: ClarificationQuestion[];
   searchQuery?: string;
+  emailContext?: EmailSourceContext | null;
   onChangeQuestions: (questions: ClarificationQuestion[]) => void;
   onApplyClarifications: () => void;
   isApplying: boolean;
   onCopyQuestions: () => void;
+  onOpenSendModal?: () => void;
 }
 
 const GROUPS: Array<{ key: QuestionPriority; title: string; badgeCls: string }> = [
@@ -32,10 +34,12 @@ const GROUPS: Array<{ key: QuestionPriority; title: string; badgeCls: string }> 
 export const QuestionnaireTab: React.FC<Props> = ({
   questions,
   searchQuery = '',
+  emailContext,
   onChangeQuestions,
   onApplyClarifications,
   isApplying,
   onCopyQuestions,
+  onOpenSendModal,
 }) => {
   const qLower = searchQuery.trim().toLowerCase();
   const updateQ = (id: string, patch: Partial<ClarificationQuestion>) => {
@@ -57,6 +61,22 @@ export const QuestionnaireTab: React.FC<Props> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenSendModal && (
+            <button
+              type="button"
+              disabled={questions.length === 0}
+              onClick={onOpenSendModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-600 hover:opacity-95 disabled:opacity-40 text-white shadow-sm transition"
+              title={
+                emailContext?.sender_email
+                  ? `Email clarification questions directly to ${emailContext.sender_email}`
+                  : 'Send clarification questions from your connected developer mailbox to client email'
+              }
+            >
+              <Send className="w-3.5 h-3.5" />
+              {emailContext?.sender_email ? `Send to ${emailContext.sender_email}` : 'Send to Client Mail'}
+            </button>
+          )}
           <button
             type="button"
             onClick={onCopyQuestions}

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 class OAuthStartRequest(BaseModel):
     provider: Literal["google", "microsoft"]
     email_hint: str = Field(default="", max_length=254)
+    include_send: bool = False
 
 
 class SyncTriggerRequest(BaseModel):
@@ -41,3 +42,14 @@ class ConflictResolutionRequest(BaseModel):
 class RetryFailedRequest(BaseModel):
     account_id: Optional[str] = None
     prefer_llm: bool = True
+
+
+class SendQuestionsEmailRequest(BaseModel):
+    account_id: Optional[str] = None
+    synced_email_id: Optional[str] = None
+    to_email: str = Field(default="", max_length=254)
+    subject: str = Field(min_length=1, max_length=300)
+    body_text: str = Field(min_length=1, max_length=20000)
+    thread_id: Optional[str] = Field(default=None, max_length=256)
+    in_reply_to: Optional[str] = Field(default=None, max_length=512)
+    question_ids: List[str] = Field(default_factory=list)

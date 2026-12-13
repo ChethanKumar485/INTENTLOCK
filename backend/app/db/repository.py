@@ -167,12 +167,21 @@ class WorkspaceRepository:
         return self.get_email_account(user_id, acc_id)  # type: ignore
 
     def _public_account_row(self, row: Dict[str, Any]) -> Dict[str, Any]:
+        scopes = json.loads(row.get("scopes_json") or "[]")
+        provider = row["provider"]
+        lowered_scopes = {str(s).strip().lower() for s in scopes}
+        can_send = (
+            any("gmail.send" in s for s in lowered_scopes)
+            if provider == "google"
+            else any(s == "mail.send" or s.endswith("/mail.send") for s in lowered_scopes)
+        )
         return {
             "id": row["id"],
-            "provider": row["provider"],
+            "provider": provider,
             "email_address": row["email_address"],
             "display_name": row["display_name"],
-            "scopes": json.loads(row.get("scopes_json") or "[]"),
+            "scopes": scopes,
+            "can_send": can_send,
             "status": row["status"],
             "last_error": row["last_error"],
             "last_synced_at": row["last_synced_at"],
@@ -710,6 +719,7 @@ class WorkspaceRepository:
             "account_id": row["account_id"],
             "provider_thread_id": row["provider_thread_id"],
             "provider_message_id": row["provider_message_id"],
+            "internet_message_id": row.get("internet_message_id", ""),
             "sender_email": row["sender_email"],
             "sender_name": row["sender_name"],
             "recipients": json.loads(row.get("recipients_json") or "[]"),
@@ -1295,6 +1305,27 @@ class WorkspaceRepository:
             }
             for r in rows
         ]
+
+    def record_audit_event(
+        self,
+        *,
+        user_id: str,
+        actor: str,
+        action: str,
+        resource_type: str,
+        resource_id: str,
+        details: Dict[str, Any],
+    ) -> None:
+        with self.db.transaction() as tx:
+            self._write_audit_tx(
+                tx,
+                user_id=user_id,
+                actor=actor,
+                action=action,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                details=details,
+            )
 
     def _write_audit_tx(
         self,

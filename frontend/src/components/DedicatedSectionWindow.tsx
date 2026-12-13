@@ -10,8 +10,10 @@ import {
   HelpCircle,
   LayoutGrid,
   Lock,
+  Mail,
   MessageSquareText,
   Printer,
+  Send,
   Shield,
   ShieldCheck,
   Sparkles,
@@ -21,6 +23,7 @@ import {
   BriefSection,
   ClarificationQuestion,
   DeliverableItem,
+  EmailSourceContext,
   EvidenceHighlightTarget,
   ScopeShieldClause,
 } from '../types';
@@ -61,6 +64,7 @@ interface DedicatedSectionWindowProps {
   searchQuery: string;
   isLoading: boolean;
   includeScopeShieldInExport: boolean;
+  emailContext?: EmailSourceContext | null;
   onChangeSection: (key: string, content: string, provenance: string) => void;
   onResetSections: () => void;
   onChangeDeliverables: (items: DeliverableItem[]) => void;
@@ -78,6 +82,7 @@ interface DedicatedSectionWindowProps {
   onBackToAnalyzer: () => void;
   onOpenTemplates: () => void;
   onAnalyzeDemo: () => void;
+  onOpenSendQuestionsModal?: () => void;
 }
 
 const WINDOW_META: Record<
@@ -131,6 +136,7 @@ export const DedicatedSectionWindow: React.FC<DedicatedSectionWindowProps> = ({
   searchQuery,
   isLoading,
   includeScopeShieldInExport,
+  emailContext,
   onChangeSection,
   onResetSections,
   onChangeDeliverables,
@@ -144,6 +150,7 @@ export const DedicatedSectionWindow: React.FC<DedicatedSectionWindowProps> = ({
   onBackToAnalyzer,
   onOpenTemplates,
   onAnalyzeDemo,
+  onOpenSendQuestionsModal,
 }) => {
   const meta = WINDOW_META[kind];
 
@@ -359,12 +366,14 @@ export const DedicatedSectionWindow: React.FC<DedicatedSectionWindowProps> = ({
                 <QuestionnaireTab
                   questions={questions}
                   searchQuery={searchQuery}
+                  emailContext={emailContext}
                   onChangeQuestions={onChangeQuestions}
                   onApplyClarifications={onApplyClarifications}
                   isApplying={isLoading}
                   onCopyQuestions={() =>
                     onCopyText('Client Questionnaire', buildQuestionnaireText(questions))
                   }
+                  onOpenSendModal={onOpenSendQuestionsModal}
                 />
               </Suspense>
             )}
@@ -472,6 +481,27 @@ export const DedicatedSectionWindow: React.FC<DedicatedSectionWindowProps> = ({
                 <p className="text-[11px] text-slate-500">
                   Recording client replies preserves the original message and appends answers separately as <code className="font-mono">Client Clarification</code> evidence before recalculating Readiness.
                 </p>
+                {onOpenSendQuestionsModal && (
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                    <div className="flex items-center gap-1.5 font-semibold text-indigo-700 dark:text-cyan-300">
+                      <Mail className="w-3.5 h-3.5" />
+                      {emailContext?.sender_email
+                        ? `Source Client: ${emailContext.sender_email}`
+                        : 'Direct Client Email Dispatch'}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={questions.length === 0}
+                      onClick={onOpenSendQuestionsModal}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-600 hover:opacity-95 disabled:opacity-40 text-white shadow-sm transition"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      {emailContext?.sender_email
+                        ? `Send Questions to ${emailContext.sender_email}`
+                        : 'Send Questions via Connected Mail'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 

@@ -259,6 +259,7 @@ export interface ConnectedEmailAccount {
   email_address: string;
   display_name: string;
   scopes: string[];
+  can_send?: boolean;
   status: 'connected' | 'expired' | 'revoked' | 'error';
   last_error?: string | null;
   last_synced_at?: string | null;
@@ -319,6 +320,7 @@ export interface SyncedEmailSummary {
   account_id: string;
   provider_thread_id: string;
   provider_message_id: string;
+  internet_message_id?: string;
   sender_email: string;
   sender_name: string;
   recipients: string[];
@@ -406,6 +408,17 @@ export interface SyncedProjectDetail extends SyncedProjectSummary {
     created_by: string;
     created_at: string;
   }>;
+}
+
+export interface EmailSourceContext {
+  email_id?: string;
+  account_id?: string;
+  sender_email: string;
+  sender_name?: string;
+  subject?: string;
+  provider_thread_id?: string;
+  internet_message_id?: string;
+  sent_at?: string;
 }
 
 export interface AuditLogEntry {

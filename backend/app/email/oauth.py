@@ -18,8 +18,20 @@ GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
 GOOGLE_SCOPES = ["openid", "email", "profile", "https://www.googleapis.com/auth/gmail.readonly"]
+GOOGLE_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 
 MS_SCOPES = ["openid", "profile", "email", "offline_access", "Mail.Read"]
+MS_SEND_SCOPE = "Mail.Send"
+
+
+def account_has_send_scope(provider: str, scopes: List[str]) -> bool:
+    """Return True when the granted OAuth scopes allow sending mail on the user's behalf."""
+    lowered = {s.strip().lower() for s in (scopes or []) if s}
+    if provider == "google":
+        return any("gmail.send" in s for s in lowered)
+    if provider == "microsoft":
+        return any(s == "mail.send" or s.endswith("/mail.send") for s in lowered)
+    return False
 
 
 @dataclass
@@ -82,6 +94,7 @@ def build_authorize_url(
     state: str,
     code_challenge: str,
     email_hint: str = "",
+    include_send: bool = False,
 ) -> str:
     configs = get_provider_configs()
     cfg = configs.get(provider)
@@ -95,12 +108,18 @@ def build_authorize_url(
             retryable=False,
         )
 
+    requested_scopes = list(cfg.scopes)
+    if include_send:
+        extra = GOOGLE_SEND_SCOPE if provider == "google" else MS_SEND_SCOPE
+        if extra not in requested_scopes:
+            requested_scopes.append(extra)
+
     if provider == "google":
         params: Dict[str, str] = {
             "client_id": cfg.client_id,
             "redirect_uri": redirect_uri,
             "response_type": "code",
-            "scope": " ".join(cfg.scopes),
+            "scope": " ".join(requested_scopes),
             "access_type": "offline",
             "prompt": "consent",
             "include_granted_scopes": "true",
@@ -117,7 +136,7 @@ def build_authorize_url(
         "redirect_uri": redirect_uri,
         "response_type": "code",
         "response_mode": "query",
-        "scope": " ".join(cfg.scopes),
+        "scope": " ".join(requested_scopes),
         "prompt": "select_account",
         "state": state,
         "code_challenge": code_challenge,

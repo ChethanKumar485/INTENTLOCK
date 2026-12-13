@@ -11,6 +11,7 @@ import {
   GitBranch,
   HelpCircle,
   Mail,
+  Send,
   ShieldAlert,
   Sparkles,
   XCircle,
@@ -18,10 +19,12 @@ import {
 import {
   AnalysisResponse,
   BriefSection,
+  EmailSourceContext,
   SyncedEmailDetail,
   SyncedProjectSummary,
 } from '../types';
 import { buildMarkdownBrief, buildQuestionnaireText, downloadFile } from '../utils/exporters';
+import { SendQuestionsEmailModal } from './SendQuestionsEmailModal';
 
 const EMAIL_CATEGORIES = [
   'New Project Request',
@@ -56,7 +59,11 @@ interface EmailProjectReviewPanelProps {
     conflictId: string,
     resolution: 'resolved_keep_existing' | 'resolved_accept_new' | 'resolved_merged'
   ) => Promise<void>;
-  onOpenInAnalyzer: (rawText: string, analysis?: AnalysisResponse) => void;
+  onOpenInAnalyzer: (
+    rawText: string,
+    analysis?: AnalysisResponse,
+    emailContext?: EmailSourceContext
+  ) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -77,6 +84,7 @@ export const EmailProjectReviewPanel: React.FC<EmailProjectReviewPanelProps> = (
   const [briefSections, setBriefSections] = useState<BriefSection[]>([]);
   const [subTab, setSubTab] = useState<'overview' | 'brief' | 'body'>('overview');
   const [busy, setBusy] = useState(false);
+  const [sendModalOpen, setSendModalOpen] = useState(false);
 
   useEffect(() => {
     if (!detail) return;
@@ -161,6 +169,17 @@ export const EmailProjectReviewPanel: React.FC<EmailProjectReviewPanelProps> = (
     }
   };
 
+  const emailSourceContext: EmailSourceContext = {
+    email_id: detail.id,
+    account_id: detail.account_id,
+    sender_email: detail.sender_email,
+    sender_name: detail.sender_name,
+    subject: detail.subject,
+    provider_thread_id: detail.provider_thread_id,
+    internet_message_id: detail.internet_message_id,
+    sent_at: detail.sent_at,
+  };
+
   return (
     <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-navy-900/90 shadow-lg overflow-hidden flex flex-col">
       {/* Header */}
@@ -200,11 +219,22 @@ export const EmailProjectReviewPanel: React.FC<EmailProjectReviewPanelProps> = (
             {analysis && (
               <button
                 type="button"
-                onClick={() => onOpenInAnalyzer(detail.sanitized_body_text, analysis)}
+                onClick={() => onOpenInAnalyzer(detail.sanitized_body_text, analysis, emailSourceContext)}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/25 transition"
               >
                 <ArrowUpRight className="w-3.5 h-3.5" />
                 Open in Analyzer
+              </button>
+            )}
+            {analysis && analysis.questions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSendModalOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-indigo-600 to-cyan-600 hover:opacity-95 text-white shadow-sm transition"
+                title={`Send clarification questions directly to ${detail.sender_email}`}
+              >
+                <Send className="w-3.5 h-3.5" />
+                Send Questions ({analysis.questions.length})
               </button>
             )}
             <button
@@ -519,7 +549,17 @@ export const EmailProjectReviewPanel: React.FC<EmailProjectReviewPanelProps> = (
                   {analysis.readiness.score}/100 ({analysis.readiness.band})
                 </strong>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                {analysis.questions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSendModalOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white"
+                  >
+                    <Send className="w-3 h-3" />
+                    Send to {detail.sender_email}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={copyQuestions}
@@ -648,6 +688,14 @@ export const EmailProjectReviewPanel: React.FC<EmailProjectReviewPanelProps> = (
           </div>
         </div>
       )}
+      <SendQuestionsEmailModal
+        open={sendModalOpen}
+        onClose={() => setSendModalOpen(false)}
+        questions={analysis?.questions || []}
+        projectTitle={analysis?.brief?.project_title || detail.subject}
+        emailContext={emailSourceContext}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

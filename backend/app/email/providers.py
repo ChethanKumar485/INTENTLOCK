@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import email.utils
+from email.message import EmailMessage
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -141,6 +142,7 @@ async def _authed_request(
     refresh_fn: TokenRefreshFn,
     *,
     params: Optional[Dict[str, Any]] = None,
+    json_body: Optional[Dict[str, Any]] = None,
 ) -> Tuple[httpx.Response, str]:
     """Execute request with Bearer token; on 401 refresh token once and retry."""
     try:
@@ -150,6 +152,7 @@ async def _authed_request(
             url,
             headers={"Authorization": f"Bearer {access_token}"},
             params=params,
+            json_body=json_body,
         )
         return resp, access_token
     except EmailAuthExpiredError:
@@ -160,6 +163,7 @@ async def _authed_request(
             url,
             headers={"Authorization": f"Bearer {new_token}"},
             params=params,
+            json_body=json_body,
         )
         return resp, new_token
 
@@ -475,3 +479,78 @@ async def fetch_outlook_messages(
             emails=emails,
             next_cursor={"delta_link": new_delta_link, "last_received_iso": last_iso},
         )
+
+
+async def send_provider_email(
+    *,
+    provider: str,
+    access_token: str,
+    refresh_fn: TokenRefreshFn,
+    from_email: str,
+    from_name: str,
+    to_email: str,
+    subject: str,
+    body_text: str,
+    thread_id: Optional[str] = None,
+    in_reply_to: Optional[str] = None,
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> Dict[str, str]:
+    """Send a plain-text clarification email directly from the developer's authorized mailbox."""
+    clean_to = to_email.strip()
+    clean_subj = subject.replace("\r", " ").replace("\n", " ").strip()
+    clean_from_name = (from_name or "").replace("\r", " ").replace("\n", " ").strip()
+
+    async with httpx.AsyncClient(timeout=20.0, transport=transport) as client:
+        if provider == "google":
+            msg = EmailMessage()
+            msg["To"] = clean_to
+            msg["From"] = f"{clean_from_name} <{from_email}>" if clean_from_name else from_email
+            msg["Subject"] = clean_subj
+            if in_reply_to and in_reply_to.strip():
+                clean_ref = in_reply_to.replace("\r", "").replace("\n", "").strip()
+                msg["In-Reply-To"] = clean_ref
+                msg["References"] = clean_ref
+            msg.set_content(body_text, charset="utf-8")
+
+            raw_b64 = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+            payload: Dict[str, Any] = {"raw": raw_b64}
+            if thread_id and thread_id.strip():
+                payload["threadId"] = thread_id.strip()
+
+            resp, _ = await _authed_request(
+                client,
+                "POST",
+                "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+                access_token,
+                refresh_fn,
+                json_body=payload,
+            )
+            data = resp.json() if resp.content else {}
+            return {
+                "provider_message_id": str(data.get("id") or ""),
+                "thread_id": str(data.get("threadId") or thread_id or ""),
+            }
+
+        if provider == "microsoft":
+            graph_payload: Dict[str, Any] = {
+                "message": {
+                    "subject": clean_subj,
+                    "body": {"contentType": "Text", "content": body_text},
+                    "toRecipients": [{"emailAddress": {"address": clean_to}}],
+                },
+                "saveToSentItems": True,
+            }
+            await _authed_request(
+                client,
+                "POST",
+                "https://graph.microsoft.com/v1.0/me/sendMail",
+                access_token,
+                refresh_fn,
+                json_body=graph_payload,
+            )
+            return {
+                "provider_message_id": "",
+                "thread_id": thread_id or "",
+            }
+
+        raise ValueError(f"Unsupported email provider for sending: {provider}")

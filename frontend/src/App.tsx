@@ -39,6 +39,7 @@ import {
   ClarificationQuestion,
   DEFAULT_PREFERENCES,
   DeliverableItem,
+  EmailSourceContext,
   EvidenceHighlightTarget,
   ModelStatusResponse,
   SavedWorkspaceItem,
@@ -85,6 +86,9 @@ const DedicatedSectionWindow = lazy(() =>
 );
 const LandingPage = lazy(() =>
   import('./components/LandingPage').then((m) => ({ default: m.LandingPage }))
+);
+const SendQuestionsEmailModal = lazy(() =>
+  import('./components/SendQuestionsEmailModal').then((m) => ({ default: m.SendQuestionsEmailModal }))
 );
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
@@ -151,6 +155,8 @@ export default function App() {
   const [deliverables, setDeliverables] = useState<DeliverableItem[]>([]);
   const [questions, setQuestions] = useState<ClarificationQuestion[]>([]);
   const [scopeShield, setScopeShield] = useState<ScopeShieldClause[]>([]);
+  const [emailSourceContext, setEmailSourceContext] = useState<EmailSourceContext | null>(null);
+  const [sendQuestionsOpen, setSendQuestionsOpen] = useState(false);
 
   const [isEditingSource, setIsEditingSource] = useState(true);
   const [activeTab, setActiveTab] = useState<RightTab>('requirements');
@@ -385,6 +391,7 @@ export default function App() {
   const handleClearSession = () => {
     setRawText('');
     setSelectedPresetId('');
+    setEmailSourceContext(null);
     setAnalysis(null);
     setEditedSections([]);
     setDeliverables([]);
@@ -411,9 +418,14 @@ export default function App() {
     setActiveTarget(target);
   };
 
-  const handleOpenFromEmail = (emailBody: string, precomputed?: AnalysisResponse) => {
+  const handleOpenFromEmail = (
+    emailBody: string,
+    precomputed?: AnalysisResponse,
+    emailContext?: EmailSourceContext
+  ) => {
     setRawText(emailBody);
     setSelectedPresetId('');
+    setEmailSourceContext(emailContext ?? null);
     if (precomputed) {
       syncAnalysisState(precomputed, true);
     }
@@ -493,6 +505,7 @@ export default function App() {
   const handleSelectTemplate = (preset: DemoPreset, forceAnalyze?: boolean) => {
     setWorkspaceMode('analyzer');
     setSelectedPresetId(preset.id);
+    setEmailSourceContext(null);
     setRawText(preset.text);
     setIsEditingSource(true);
     if (forceAnalyze ?? preferences.autoAnalyzeTemplate) {
@@ -786,6 +799,7 @@ export default function App() {
               searchQuery={searchQuery}
               isLoading={isLoading}
               includeScopeShieldInExport={preferences.includeScopeShieldInExport}
+              emailContext={emailSourceContext}
               onChangeSection={(key, content, provenance) => {
                 setEditedSections((prev) =>
                   prev.map((sec) => (sec.key === key ? { ...sec, content, provenance } : sec))
@@ -823,6 +837,7 @@ export default function App() {
               }}
               onOpenTemplates={() => setTemplatesOpen(true)}
               onAnalyzeDemo={() => runAnalyze()}
+              onOpenSendQuestionsModal={() => setSendQuestionsOpen(true)}
             />
           </Suspense>
         ) : (
@@ -1327,12 +1342,14 @@ export default function App() {
                         <QuestionnaireTab
                           questions={questions}
                           searchQuery={searchQuery}
+                          emailContext={emailSourceContext}
                           onChangeQuestions={setQuestions}
                           onApplyClarifications={applyClarifications}
                           isApplying={isLoading}
                           onCopyQuestions={() =>
                             copyToClipboard('Client Questionnaire', buildQuestionnaireText(questions))
                           }
+                          onOpenSendModal={() => setSendQuestionsOpen(true)}
                         />
                       </Suspense>
                     )}
@@ -1436,6 +1453,15 @@ export default function App() {
           open={templatesOpen}
           onClose={() => setTemplatesOpen(false)}
           onSelectTemplate={handleSelectTemplate}
+        />
+        <SendQuestionsEmailModal
+          open={sendQuestionsOpen}
+          onClose={() => setSendQuestionsOpen(false)}
+          questions={questions}
+          projectTitle={analysis?.brief.project_title}
+          emailContext={emailSourceContext}
+          onNotify={showToast}
+          onGoToEmailSync={() => setWorkspaceMode('email')}
         />
       </Suspense>
     </div>

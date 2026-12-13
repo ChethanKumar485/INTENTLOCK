@@ -81,6 +81,63 @@ export function buildQuestionnaireText(questions: ClarificationQuestion[]): stri
   return out.join('\n').trim();
 }
 
+export function buildQuestionnaireEmailBody(
+  questions: ClarificationQuestion[],
+  options?: {
+    clientName?: string;
+    projectTitle?: string;
+    priorityFilter?: 'all' | 'blocking' | 'blocking_important';
+    onlyUnanswered?: boolean;
+  }
+): string {
+  const onlyUnanswered = options?.onlyUnanswered ?? true;
+  const filter = options?.priorityFilter ?? 'all';
+  const filtered = questions.filter((q) => {
+    if (onlyUnanswered && q.answer && q.answer.trim().length > 0) return false;
+    if (filter === 'blocking') return q.priority === 'blocking';
+    if (filter === 'blocking_important') return q.priority === 'blocking' || q.priority === 'important';
+    return true;
+  });
+
+  const greetingName = options?.clientName?.trim() ? ` ${options.clientName.trim()}` : '';
+  const subjNote = options?.projectTitle?.trim() ? ` regarding "${options.projectTitle.trim()}"` : '';
+
+  const lines: string[] = [
+    `Hi${greetingName},`,
+    '',
+    `Thank you for sharing your requirements${subjNote}. To avoid making any assumptions and ensure an accurate scope and timeline, could you please clarify the items below?`,
+    '',
+  ];
+
+  const groups: Array<{ key: ClarificationQuestion['priority']; label: string }> = [
+    { key: 'blocking', label: 'BLOCKING QUESTIONS (Required before quoting / kickoff)' },
+    { key: 'important', label: 'IMPORTANT CLARIFICATIONS' },
+    { key: 'optional', label: 'OPTIONAL CLARIFICATIONS' },
+  ];
+
+  let idx = 1;
+  for (const g of groups) {
+    const items = filtered.filter((q) => q.priority === g.key);
+    if (items.length === 0) continue;
+    lines.push(g.label);
+    for (const q of items) {
+      lines.push(`${idx}. ${q.question}`);
+      idx++;
+    }
+    lines.push('');
+  }
+
+  if (idx === 1) {
+    lines.push('All currently listed questions already have recorded answers.');
+    lines.push('');
+  }
+
+  lines.push('You can reply directly to this email with your answers.');
+  lines.push('');
+  lines.push('Best regards,');
+  return lines.join('\n').trim();
+}
+
 export function buildDeliverablesText(deliverables: DeliverableItem[]): string {
   return deliverables
     .map(

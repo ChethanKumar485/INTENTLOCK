@@ -633,3 +633,156 @@ def test_8_key_rotation_postgres_diagnostics_and_proxy_redirect(tmp_path: Path, 
     assert body["system_status"]["database"]["connected"] is True
     assert body["providers"][0]["redirect_uri"].startswith("https://intentlock-ebon.vercel.app/api/email/oauth/callback/")
     assert encryption_status_report()["configured"] is True
+
+
+def test_9_send_questions_to_client_email(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Covers: Incremental OAuth send scope, Gmail MIME send + 401 refresh, read-only guard, and audit trail."""
+    from email import message_from_bytes
+    from app.email.providers import send_provider_email
+
+    monkeypatch.setenv("INTENTLOCK_DB_PATH", str(tmp_path / "send_q.db"))
+    monkeypatch.setenv("INTENTLOCK_ENCRYPTION_KEY", "send-test-32-byte-encryption-secret!")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-google-client-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-google-secret")
+    monkeypatch.setenv("MICROSOFT_CLIENT_ID", "test-ms-client-id")
+    monkeypatch.setenv("MICROSOFT_CLIENT_SECRET", "test-ms-secret")
+
+    # Incremental OAuth send permission only requested when include_send=True
+    g_ro = build_authorize_url("google", "http://localhost:8000/cb", "s1", "c1")
+    g_rw = build_authorize_url("google", "http://localhost:8000/cb", "s1", "c1", include_send=True)
+    assert "gmail.send" not in g_ro and "gmail.send" in g_rw
+
+    m_ro = build_authorize_url("microsoft", "http://localhost:8000/cb", "s2", "c2")
+    m_rw = build_authorize_url("microsoft", "http://localhost:8000/cb", "s2", "c2", include_send=True)
+    assert "Mail.Send" not in m_ro and "Mail.Send" in m_rw
+
+    # Test Gmail MIME construction, threadId propagation, and 401 refresh retry
+    captured_payloads: List[Dict[str, Any]] = []
+    send_attempts = {"count": 0}
+
+    def gmail_send_handler(request: httpx.Request) -> httpx.Response:
+        send_attempts["count"] += 1
+        if send_attempts["count"] == 1:
+            return httpx.Response(401, json={"error": "expired"})
+        payload = json.loads(request.content.decode("utf-8"))
+        captured_payloads.append(payload)
+        return httpx.Response(200, json={"id": "gmail-sent-101", "threadId": payload.get("threadId", "")})
+
+    async def fake_refresh() -> str:
+        return "fresh-send-token"
+
+    sent_res = asyncio.run(
+        send_provider_email(
+            provider="google",
+            access_token="stale-token",
+            refresh_fn=fake_refresh,
+            from_email="dev@studio.com",
+            from_name="Dev Studio",
+            to_email="maya@artisancakes.com",
+            subject="Re: Bakery Website Scope",
+            body_text="1. What is your target launch date?",
+            thread_id="thr-bakery-1",
+            in_reply_to="<bakery-1@artisancakes.com>",
+            transport=httpx.MockTransport(gmail_send_handler),
+        )
+    )
+    assert send_attempts["count"] == 2
+    assert sent_res["provider_message_id"] == "gmail-sent-101"
+    assert sent_res["thread_id"] == "thr-bakery-1"
+    raw_b64 = captured_payloads[0]["raw"]
+    raw_bytes = base64.urlsafe_b64decode(raw_b64 + "=" * (-len(raw_b64) % 4))
+    parsed_mime = message_from_bytes(raw_bytes)
+    assert parsed_mime["To"] == "maya@artisancakes.com"
+    assert "dev@studio.com" in parsed_mime["From"]
+    assert parsed_mime["In-Reply-To"] == "<bakery-1@artisancakes.com>"
+
+    # End-to-end API test via FastAPI TestClient
+    get_db(force_reinit=True)
+    repo = WorkspaceRepository(get_db())
+    tok_a, uid_a = repo.create_session()
+    _, uid_b = repo.create_session()
+
+    # Read-only account triggers 403 SEND_SCOPE_REQUIRED
+    acc_ro = repo.upsert_email_account(
+        user_id=uid_a,
+        provider="google",
+        email_address="dev@studio.com",
+        display_name="Dev",
+        scopes=["https://www.googleapis.com/auth/gmail.readonly"],
+        access_token="tok-ro",
+        refresh_token="ref-ro",
+        token_expires_at="2099-01-01T00:00:00+00:00",
+    )
+    client = TestClient(app)
+    resp_ro = client.post(
+        "/api/email/send-questions",
+        headers={"X-IntentLock-Session": tok_a},
+        json={
+            "account_id": acc_ro["id"],
+            "to_email": "maya@artisancakes.com",
+            "subject": "Clarifications",
+            "body_text": "1. Target launch date?",
+        },
+    )
+    assert resp_ro.status_code == 403
+    assert resp_ro.json()["detail"]["code"] == "SEND_SCOPE_REQUIRED"
+
+    # Reconnect with gmail.send & ingest a client email to test auto-recipient/thread resolution
+    acc_send = repo.upsert_email_account(
+        user_id=uid_a,
+        provider="google",
+        email_address="dev@studio.com",
+        display_name="Dev",
+        scopes=[
+            "https://www.googleapis.com/auth/gmail.readonly",
+            "https://www.googleapis.com/auth/gmail.send",
+        ],
+        access_token="tok-send",
+        refresh_token="ref-send",
+        token_expires_at="2099-01-01T00:00:00+00:00",
+    )
+    assert acc_send["can_send"] is True
+
+    job, _ = repo.create_or_get_sync_job(user_id=uid_a, account_id=acc_send["id"], idempotency_key="send-q-1")
+    sample = _sample_email(msg_id="m-bakery-q1", thread_id="thr-bakery-1", rfc_id="<msg1@artisancakes.com>")
+    asyncio.run(process_fetched_emails(repo=repo, user_id=uid_a, account_id=acc_send["id"], provider="google", job_id=job["id"], emails=[sample], next_cursor={}, prefer_llm=False))
+    synced_list = repo.list_synced_emails(user_id=uid_a)["items"]
+    synced_id = synced_list[0]["id"]
+
+    with patch(
+        "app.routes_email.send_provider_email",
+        new=AsyncMock(return_value={"provider_message_id": "msg-sent-99", "thread_id": "thr-bakery-1"}),
+    ) as mock_send:
+        resp_ok = client.post(
+            "/api/email/send-questions",
+            headers={"X-IntentLock-Session": tok_a},
+            json={
+                "synced_email_id": synced_id,
+                "subject": "Re: New Bakery Website Request",
+                "body_text": "1. What is your target launch date?",
+                "question_ids": ["Q1"],
+            },
+        )
+        assert resp_ok.status_code == 200
+        res_data = resp_ok.json()
+        assert res_data["status"] == "sent"
+        assert res_data["from_email"] == "dev@studio.com"
+        assert res_data["to_email"] == "maya@artisancakes.com"
+        assert res_data["thread_id"] == "thr-bakery-1"
+        assert mock_send.await_args.kwargs["in_reply_to"] == "<msg1@artisancakes.com>"
+
+    logs = repo.list_audit_logs(uid_a)
+    assert any(l["action"] == "QUESTIONS_SENT_TO_CLIENT" and l["details"]["to_email"] == "maya@artisancakes.com" for l in logs)
+
+    # Cross-user isolation: another user cannot send using uid_a's synced_email_id
+    tok_b, _ = repo.create_session()
+    resp_iso = client.post(
+        "/api/email/send-questions",
+        headers={"X-IntentLock-Session": tok_b},
+        json={
+            "synced_email_id": synced_id,
+            "subject": "Hi",
+            "body_text": "Test",
+        },
+    )
+    assert resp_iso.status_code == 404
