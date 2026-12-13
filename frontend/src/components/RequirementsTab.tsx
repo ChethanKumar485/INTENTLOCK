@@ -7,12 +7,14 @@ import {
   Copy,
   Eye,
   HelpCircle,
+  ShieldAlert,
   XCircle,
 } from 'lucide-react';
 import {
   ConfirmedRequirement,
   ContradictionAlert,
   EvidenceHighlightTarget,
+  InjectionAlert,
   MissingRequirement,
   UnclearRequirement,
 } from '../types';
@@ -22,6 +24,7 @@ interface Props {
   unclear: UnclearRequirement[];
   missing: MissingRequirement[];
   contradictions: ContradictionAlert[];
+  injectionAlerts?: InjectionAlert[];
   activeTarget: EvidenceHighlightTarget | null;
   searchQuery?: string;
   onViewEvidence: (target: EvidenceHighlightTarget) => void;
@@ -33,6 +36,7 @@ export const RequirementsTab: React.FC<Props> = ({
   unclear,
   missing,
   contradictions,
+  injectionAlerts = [],
   activeTarget,
   searchQuery = '',
   onViewEvidence,
@@ -66,6 +70,29 @@ export const RequirementsTab: React.FC<Props> = ({
 
   return (
     <div className="space-y-4">
+      {/* Stage 1 Prompt-Injection Isolation Firewall Alerts */}
+      {injectionAlerts.length > 0 && (
+        <section className="rounded-2xl border border-amber-400/60 dark:border-amber-500/40 bg-amber-50/90 dark:bg-amber-950/25 p-3.5 space-y-2">
+          <div className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+            <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+            Prompt-Injection Attempt Neutralized ({injectionAlerts.length}) — Untrusted Text Isolated
+          </div>
+          <div className="space-y-1.5 text-[11px]">
+            {injectionAlerts.map((al, i) => (
+              <div
+                key={`${al.pattern}-${i}`}
+                className="rounded-lg border border-amber-300/60 dark:border-amber-500/30 bg-white/80 dark:bg-navy-950/80 px-2.5 py-1.5"
+              >
+                <div className="font-mono text-amber-900 dark:text-amber-200">
+                  Flagged span [{al.start}..{al.end}]: &quot;{al.matched_text}&quot;
+                </div>
+                <div className="text-slate-600 dark:text-slate-300 mt-0.5">{al.note}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Contradictions & Dependency Warnings */}
       {fContradictions.length > 0 && (
         <section className="rounded-2xl border border-rose-300 dark:border-rose-500/40 bg-rose-50/80 dark:bg-rose-500/10 overflow-hidden">

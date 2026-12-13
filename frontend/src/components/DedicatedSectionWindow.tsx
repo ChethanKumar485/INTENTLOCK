@@ -427,6 +427,7 @@ export const DedicatedSectionWindow: React.FC<DedicatedSectionWindowProps> = ({
                   scopeShield={scopeShield}
                   auditLog={analysis.verification_audit}
                   riskIndicators={analysis.risk_indicators}
+                  sourceText={analysis.ingested.raw_text}
                   thresholds={thresholds}
                   searchQuery={searchQuery}
                   focusSection="scope_shield"

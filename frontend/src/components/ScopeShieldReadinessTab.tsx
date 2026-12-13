@@ -3,9 +3,12 @@ import {
   Activity,
   Copy,
   Edit3,
+  FlaskConical,
+  Loader2,
   Plus,
   RotateCcw,
   Shield,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   Terminal,
@@ -16,11 +19,14 @@ import {
   VerificationAuditEntry,
 } from '../types';
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+
 interface Props {
   readiness: ReadinessAssessment;
   scopeShield: ScopeShieldClause[];
   auditLog: VerificationAuditEntry[];
   riskIndicators: string[];
+  sourceText?: string;
   thresholds: {
     not_ready_max: number;
     clarification_required_max: number;
@@ -43,6 +49,7 @@ export const ScopeShieldReadinessTab: React.FC<Props> = ({
   scopeShield,
   auditLog,
   riskIndicators,
+  sourceText,
   thresholds,
   searchQuery = '',
   focusSection,
@@ -60,6 +67,73 @@ export const ScopeShieldReadinessTab: React.FC<Props> = ({
   const [customClause, setCustomClause] = useState('');
   const [customRationale, setCustomRationale] = useState('');
   const [showAddCustom, setShowAddCustom] = useState(false);
+
+  // Stage 4 Live Hallucination Stress-Test Sandbox
+  const [probeTitle, setProbeTitle] = useState('Budget: $5,000 fixed');
+  const [probeDesc, setProbeDesc] = useState('Client confirmed a fixed $5,000 budget and 5-page delivery.');
+  const [probeQuote, setProbeQuote] = useState('$5,000 fixed');
+  const [probeSlot, setProbeSlot] = useState('budget');
+  const [probeLoading, setProbeLoading] = useState(false);
+  const [probeError, setProbeError] = useState<string | null>(null);
+  const [probeResult, setProbeResult] = useState<{
+    rejected_count: number;
+    audit: VerificationAuditEntry[];
+  } | null>(null);
+
+  const runLiveGateProbe = async (overrides?: {
+    title: string;
+    description: string;
+    quote: string;
+    slot: string;
+  }) => {
+    if (!sourceText?.trim()) return;
+    const t = overrides?.title ?? probeTitle;
+    const d = overrides?.description ?? probeDesc;
+    const q = overrides?.quote ?? probeQuote;
+    const s = overrides?.slot ?? probeSlot;
+    if (overrides) {
+      setProbeTitle(t);
+      setProbeDesc(d);
+      setProbeQuote(q);
+      setProbeSlot(s);
+    }
+    setProbeLoading(true);
+    setProbeError(null);
+    try {
+      const resp = await fetch(`${API_BASE}/api/validate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          raw_text: sourceText,
+          candidates: [
+            {
+              id: `PROBE-${Date.now().toString().slice(-4)}`,
+              ontology_slot: s,
+              title: t,
+              description: d,
+              evidence_quote: q,
+              claimed_state: 'confirmed',
+              extraction_source: 'ollama_llm',
+              category_tag: 'probe',
+            },
+          ],
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setProbeError(data.detail || `Validation failed (HTTP ${resp.status})`);
+        return;
+      }
+      setProbeResult({
+        rejected_count: data.rejected_count ?? 0,
+        audit: data.audit || [],
+      });
+    } catch (err) {
+      setProbeError(err instanceof Error ? err.message : 'Unable to reach /api/validate');
+    } finally {
+      setProbeLoading(false);
+    }
+  };
 
   useEffect(() => {
     setNotReadyMax(thresholds.not_ready_max);
@@ -459,6 +533,125 @@ export const ScopeShieldReadinessTab: React.FC<Props> = ({
           ))}
         </div>
       </section>
+
+      {/* Interactive Stage 4 Hallucination Guard Stress-Test (POST /api/validate) */}
+      {sourceText && (
+        <section className="rounded-xl border border-indigo-300/60 dark:border-cyan-500/30 bg-indigo-50/40 dark:bg-navy-950/80 p-3.5 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-bold flex items-center gap-1.5 text-indigo-700 dark:text-cyan-300">
+                <FlaskConical className="w-4 h-4" />
+                Live Hallucination Gate Stress-Test (Stage 4 Verifier)
+              </h3>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                Simulate an ungrounded LLM claim against your immutable client message via <code className="font-mono">POST /api/validate</code>.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                disabled={probeLoading}
+                onClick={() =>
+                  runLiveGateProbe({
+                    title: 'Hallucinated Fixed Budget ($5,000)',
+                    description: 'Client confirmed a $5,000 budget.',
+                    quote: '$5,000 fixed',
+                    slot: 'budget',
+                  })
+                }
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 disabled:opacity-45"
+              >
+                Probe: Fake Budget
+              </button>
+              <button
+                type="button"
+                disabled={probeLoading}
+                onClick={() => {
+                  const snippet = sourceText.trim().split(/\s+/).slice(0, 4).join(' ');
+                  runLiveGateProbe({
+                    title: 'Invented 5 Pages + Stripe Checkout',
+                    description: 'Build 5 pages with Stripe checkout and 3 revision rounds.',
+                    quote: snippet,
+                    slot: 'functional_requirements',
+                  });
+                }}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 disabled:opacity-45"
+              >
+                Probe: Invented Numbers
+              </button>
+              <button
+                type="button"
+                disabled={probeLoading}
+                onClick={() => {
+                  const snippet = sourceText.trim().split(/\s+/).slice(0, 6).join(' ');
+                  runLiveGateProbe({
+                    title: 'Negated Exclusion Claim',
+                    description: `Do NOT include ${snippet}`,
+                    quote: snippet,
+                    slot: 'functional_requirements',
+                  });
+                }}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 hover:bg-indigo-500/25 disabled:opacity-45"
+              >
+                Probe: Negation Guard
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input
+              type="text"
+              value={probeDesc}
+              onChange={(e) => setProbeDesc(e.target.value)}
+              placeholder="Candidate LLM claim description..."
+              aria-label="Candidate LLM claim description"
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-navy-900 px-2.5 py-1.5 text-xs"
+            />
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={probeQuote}
+                onChange={(e) => setProbeQuote(e.target.value)}
+                placeholder="Quoted text attributed to client..."
+                aria-label="Quoted text attributed to client"
+                className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-navy-900 px-2.5 py-1.5 text-xs font-mono"
+              />
+              <button
+                type="button"
+                disabled={probeLoading || !probeDesc.trim()}
+                onClick={() => runLiveGateProbe()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 text-white shrink-0"
+              >
+                {probeLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldAlert className="w-3.5 h-3.5" />}
+                Test Gate
+              </button>
+            </div>
+          </div>
+
+          {probeError && <div className="text-xs text-rose-600 dark:text-rose-400">{probeError}</div>}
+
+          {probeResult && probeResult.audit.length > 0 && (
+            <div className="space-y-1.5">
+              {probeResult.audit.map((entry, i) => (
+                <div
+                  key={`${entry.candidate_id}-${i}`}
+                  className={`rounded-lg border p-2.5 text-[11px] font-mono ${
+                    entry.decision === 'PASSED_CONFIRMED'
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                      : 'border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+                    <span>Verdict: {entry.decision}</span>
+                    <span>Rejected Count: {probeResult.rejected_count}</span>
+                  </div>
+                  <div className="mt-1 opacity-90">{entry.reason}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 };

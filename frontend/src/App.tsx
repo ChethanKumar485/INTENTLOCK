@@ -1331,6 +1331,7 @@ export default function App() {
                         unclear={analysis.unclear_requirements}
                         missing={analysis.missing_requirements}
                         contradictions={analysis.contradictions}
+                        injectionAlerts={analysis.ingested.injection_alerts}
                         activeTarget={activeTarget}
                         searchQuery={searchQuery}
                         onViewEvidence={handleViewEvidence}
@@ -1394,6 +1395,7 @@ export default function App() {
                           scopeShield={scopeShield}
                           auditLog={analysis.verification_audit}
                           riskIndicators={analysis.risk_indicators}
+                          sourceText={analysis.ingested.raw_text}
                           thresholds={thresholds}
                           searchQuery={searchQuery}
                           focusSection={readinessFocus}

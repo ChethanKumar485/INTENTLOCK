@@ -175,7 +175,7 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
     .map(
       (r) => `
       <tr>
-        <td class="mono nowrap">${escapeHtml(r)}</td>
+        <td>${escapeHtml(r)}</td>
       </tr>`
     )
     .join('');
@@ -191,7 +191,7 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
         </td>
         <td><code class="quote">"${escapeHtml(req.evidence_quote)}"</code></td>
         <td class="mono nowrap">${escapeHtml(req.sentence_id)} [${req.start}..${req.end}]</td>
-        <td><span class="badge badge-green">${escapeHtml(req.verification_status)}</span></td>
+        <td class="center"><span class="badge badge-green">${escapeHtml(req.verification_status)}</span></td>
       </tr>`
     )
     .join('');
@@ -212,7 +212,7 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
     .map(
       (m) => `
       <tr>
-        <td><span class="badge badge-${m.priority === 'blocking' ? 'red' : m.priority === 'important' ? 'amber' : 'slate'}">${escapeHtml(m.priority.toUpperCase())}</span></td>
+        <td class="center"><span class="badge badge-${m.priority === 'blocking' ? 'red' : m.priority === 'important' ? 'amber' : 'slate'}">${escapeHtml(m.priority.toUpperCase())}</span></td>
         <td><strong>${escapeHtml(m.missing_requirement)}</strong></td>
         <td>${escapeHtml(m.reason_needed)}<div class="muted"><strong>Dependency:</strong> ${escapeHtml(m.project_dependency)}</div></td>
         <td>${escapeHtml(m.clarification_question)}</td>
@@ -239,7 +239,7 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
       (d, idx) => `
       <tr>
         <td class="mono center">${idx + 1}</td>
-        <td><span class="badge ${d.completed ? 'badge-green' : 'badge-slate'}">${d.completed ? 'DONE' : 'OPEN'}</span></td>
+        <td class="center"><span class="badge ${d.completed ? 'badge-green' : 'badge-slate'}">${d.completed ? 'DONE' : 'OPEN'}</span></td>
         <td>
           <strong>${escapeHtml(d.name)}</strong>
           <div class="muted">${escapeHtml(d.description)}</div>
@@ -260,7 +260,7 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
       (q, idx) => `
       <tr>
         <td class="mono center">${idx + 1}</td>
-        <td><span class="badge badge-${q.priority === 'blocking' ? 'red' : q.priority === 'important' ? 'amber' : 'indigo'}">${escapeHtml(q.priority.toUpperCase())}</span></td>
+        <td class="center"><span class="badge badge-${q.priority === 'blocking' ? 'red' : q.priority === 'important' ? 'amber' : 'indigo'}">${escapeHtml(q.priority.toUpperCase())}</span></td>
         <td class="mono nowrap">${escapeHtml(q.impact_area)}</td>
         <td>
           <strong>${escapeHtml(q.question)}</strong>
@@ -448,27 +448,49 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
     }
     .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
     .kpi-cell {
-      padding: 8px 10px;
+      padding: 9px 11px;
       border: 1px solid #e2e8f0;
       border-radius: 8px;
       background: #f8fafc;
     }
-    .kpi-cell .k-num { font-size: 17px; font-weight: 800; }
-    .kpi-cell .k-lbl { font-size: 10px; color: #475569; text-transform: uppercase; }
+    .kpi-cell .k-num { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.15; }
+    .kpi-cell .k-lbl { font-size: 10px; color: #475569; text-transform: uppercase; letter-spacing: 0.04em; margin-top: 2px; }
+    .score-meter {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      overflow: hidden;
+      margin-top: 8px;
+    }
+    .score-meter-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #22d3ee, #818cf8);
+    }
     h2.sec-title {
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.04em;
       color: #1e1b4b;
       margin: 24px 0 10px;
       padding-bottom: 6px;
-      border-bottom: 2px solid #e2e8f0;
+      border-bottom: 2px solid #cbd5e1;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      break-after: avoid;
+      page-break-after: avoid;
     }
-    h3.sub-title { font-size: 12.5px; font-weight: 700; margin: 14px 0 6px; color: #0f172a; }
+    h3.sub-title {
+      font-size: 12px;
+      font-weight: 700;
+      margin: 14px 0 6px;
+      color: #0f172a;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
     .source-box {
       padding: 12px 14px;
       border-left: 4px solid #4f46e5;
@@ -479,42 +501,66 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
       border-radius: 0 8px 8px 0;
       white-space: pre-wrap;
       font-size: 12px;
+      overflow-wrap: anywhere;
       break-inside: avoid;
     }
     table {
       width: 100%;
+      table-layout: fixed;
       border-collapse: collapse;
-      margin-bottom: 14px;
+      margin-bottom: 16px;
       font-size: 11.5px;
     }
     thead { display: table-header-group; }
-    tr { break-inside: avoid; }
+    tr { break-inside: avoid; page-break-inside: avoid; }
+    tbody tr:nth-child(even) td { background: #f8fafc; }
     th {
-      background: #f1f5f9;
-      color: #334155;
+      background: #eef2ff;
+      color: #1e1b4b;
       text-align: left;
-      font-size: 10.5px;
+      font-size: 10px;
+      font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.04em;
-      padding: 7px 9px;
+      padding: 8px 10px;
       border: 1px solid #cbd5e1;
+      vertical-align: middle;
     }
     td {
-      padding: 7px 9px;
+      padding: 8px 10px;
       border: 1px solid #e2e8f0;
       vertical-align: top;
+      overflow-wrap: break-word;
+      word-wrap: break-word;
     }
-    .brief-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    th.center, td.center { text-align: center; }
+    .brief-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      align-items: stretch;
+    }
     .brief-card {
       border: 1px solid #cbd5e1;
       border-radius: 8px;
-      padding: 10px 12px;
+      padding: 11px 13px;
       background: #ffffff;
+      display: flex;
+      flex-direction: column;
       break-inside: avoid;
+      page-break-inside: avoid;
     }
-    .brief-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+    .brief-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 7px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #f1f5f9;
+    }
     .brief-card-head h4 { margin: 0; font-size: 12px; font-weight: 700; color: #0f172a; }
-    .brief-card-body { font-size: 11.5px; color: #334155; }
+    .brief-card-body { font-size: 11.5px; color: #334155; overflow-wrap: break-word; }
     .badge {
       display: inline-block;
       padding: 2px 7px;
@@ -531,15 +577,17 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
     .badge-slate { background: #f1f5f9; color: #334155; border-color: #cbd5e1; }
     .quote {
       display: inline-block;
+      max-width: 100%;
       background: #f1f5f9;
-      padding: 2px 5px;
+      padding: 2px 6px;
       border-radius: 4px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 11px;
+      font-size: 10.5px;
+      overflow-wrap: anywhere;
     }
     .answer-box {
       margin-top: 5px;
-      padding: 5px 8px;
+      padding: 6px 9px;
       border-radius: 6px;
       background: #ecfdf5;
       border: 1px solid #a7f3d0;
@@ -547,7 +595,7 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
       font-size: 11px;
     }
     .muted { color: #64748b; font-size: 10.5px; margin-top: 2px; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
     .nowrap { white-space: nowrap; }
     .center { text-align: center; }
     .red-text { color: #be123c; font-weight: 700; }
@@ -665,6 +713,7 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
         <div class="score-box">
           <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#94a3b8;">Scope Readiness</div>
           <div class="score-num">${analysis.readiness.score}<span style="font-size:15px;color:#cbd5e1;"> / 100</span></div>
+          <div class="score-meter"><div class="score-meter-fill" style="width:${Math.max(0, Math.min(100, analysis.readiness.score))}%;"></div></div>
           <span class="score-band" style="background:${bandColors.bg};color:${bandColors.fg};border:1px solid ${bandColors.border};">
             ${escapeHtml(analysis.readiness.band)}
           </span>
@@ -695,7 +744,8 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
       ${
         analysis.confirmed_requirements.length > 0
           ? `<table>
-          <thead><tr><th>ID</th><th>Requirement</th><th>Exact Verbatim Quote</th><th>Source Span</th><th>Gate Status</th></tr></thead>
+          <colgroup><col style="width:11%"/><col style="width:31%"/><col style="width:28%"/><col style="width:15%"/><col style="width:15%"/></colgroup>
+          <thead><tr><th>ID</th><th>Requirement</th><th>Exact Verbatim Quote</th><th>Source Span</th><th class="center">Gate Status</th></tr></thead>
           <tbody>${confirmedRows}</tbody>
         </table>`
           : '<p class="muted">No requirements passed independent verbatim evidence verification yet.</p>'
@@ -705,6 +755,7 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
       ${
         analysis.unclear_requirements.length > 0
           ? `<table>
+          <colgroup><col style="width:20%"/><col style="width:22%"/><col style="width:29%"/><col style="width:29%"/></colgroup>
           <thead><tr><th>Ambiguous Term</th><th>Source Context</th><th>Reason &amp; Impact</th><th>Targeted Client Question</th></tr></thead>
           <tbody>${unclearRows}</tbody>
         </table>`
@@ -715,7 +766,8 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
       ${
         analysis.missing_requirements.length > 0
           ? `<table>
-          <thead><tr><th>Priority</th><th>Missing Decision</th><th>Why Needed &amp; Dependency</th><th>Question to Ask Client</th><th>Status</th></tr></thead>
+          <colgroup><col style="width:11%"/><col style="width:20%"/><col style="width:27%"/><col style="width:27%"/><col style="width:15%"/></colgroup>
+          <thead><tr><th class="center">Priority</th><th>Missing Decision</th><th>Why Needed &amp; Dependency</th><th>Question to Ask Client</th><th>Status</th></tr></thead>
           <tbody>${missingRows}</tbody>
         </table>`
           : '<p class="muted">All applicable ontology decisions are accounted for.</p>'
@@ -726,13 +778,15 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
 
       <h2 class="sec-title">4. Deliverables Checklist (${deliverables.length})</h2>
       <table>
-        <thead><tr><th>#</th><th>Status</th><th>Deliverable</th><th>Requirement Source</th><th>Acceptance Criteria</th><th>Dependencies</th></tr></thead>
+        <colgroup><col style="width:5%"/><col style="width:9%"/><col style="width:22%"/><col style="width:24%"/><col style="width:22%"/><col style="width:18%"/></colgroup>
+        <thead><tr><th class="center">#</th><th class="center">Status</th><th>Deliverable</th><th>Requirement Source</th><th>Acceptance Criteria</th><th>Dependencies</th></tr></thead>
         <tbody>${deliverableRows}</tbody>
       </table>
 
       <h2 class="sec-title">5. Prioritized Client Clarification Questionnaire (${questions.length})</h2>
       <table>
-        <thead><tr><th>#</th><th>Priority</th><th>Impact</th><th>Clarification Question &amp; Recorded Answer</th></tr></thead>
+        <colgroup><col style="width:6%"/><col style="width:13%"/><col style="width:15%"/><col style="width:66%"/></colgroup>
+        <thead><tr><th class="center">#</th><th class="center">Priority</th><th>Impact</th><th>Clarification Question &amp; Recorded Answer</th></tr></thead>
         <tbody>${questionRows}</tbody>
       </table>
 
@@ -741,6 +795,7 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
           ? `
       <h2 class="sec-title">6. Scope Shield &amp; Boundary Clauses (${activeClauses.length})</h2>
       <table>
+        <colgroup><col style="width:20%"/><col style="width:24%"/><col style="width:56%"/></colgroup>
         <thead><tr><th>Topic</th><th>Approval Status</th><th>Boundary Clause &amp; Rationale</th></tr></thead>
         <tbody>${shieldRows}</tbody>
       </table>`
@@ -752,6 +807,7 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
           ? `
       <h2 class="sec-title">7. Readiness Score Deductions Breakdown</h2>
       <table>
+        <colgroup><col style="width:14%"/><col style="width:41%"/><col style="width:45%"/></colgroup>
         <thead><tr><th>Deduction</th><th>Reason</th><th>Recommended Action</th></tr></thead>
         <tbody>${deductionRows}</tbody>
       </table>`
@@ -782,7 +838,8 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
       ${
         deliverables.length > 0
           ? `<table>
-          <thead><tr><th>#</th><th>Status</th><th>Deliverable</th><th>Requirement Source</th><th>Acceptance Criteria</th><th>Dependencies</th></tr></thead>
+          <colgroup><col style="width:5%"/><col style="width:9%"/><col style="width:22%"/><col style="width:24%"/><col style="width:22%"/><col style="width:18%"/></colgroup>
+          <thead><tr><th class="center">#</th><th class="center">Status</th><th>Deliverable</th><th>Requirement Source</th><th>Acceptance Criteria</th><th>Dependencies</th></tr></thead>
           <tbody>${deliverableRows}</tbody>
         </table>`
           : '<p class="muted">No deliverables generated yet.</p>'
@@ -797,7 +854,8 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
       ${
         questions.length > 0
           ? `<table>
-          <thead><tr><th>#</th><th>Priority</th><th>Impact</th><th>Clarification Question &amp; Recorded Answer</th></tr></thead>
+          <colgroup><col style="width:6%"/><col style="width:13%"/><col style="width:15%"/><col style="width:66%"/></colgroup>
+          <thead><tr><th class="center">#</th><th class="center">Priority</th><th>Impact</th><th>Clarification Question &amp; Recorded Answer</th></tr></thead>
           <tbody>${questionRows}</tbody>
         </table>`
           : '<p class="muted">No clarification questions generated yet.</p>'
@@ -812,6 +870,7 @@ export function buildStandardHtmlReport(opts: StandardReportOptions): string {
       ${
         activeClauses.length > 0
           ? `<table>
+          <colgroup><col style="width:20%"/><col style="width:24%"/><col style="width:56%"/></colgroup>
           <thead><tr><th>Topic</th><th>Approval Status</th><th>Boundary Clause &amp; Rationale</th></tr></thead>
           <tbody>${shieldRows}</tbody>
         </table>`
