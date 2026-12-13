@@ -80,6 +80,9 @@ const SettingsModal = lazy(() =>
 const TemplatesModal = lazy(() =>
   import('./components/WorkspaceDrawers').then((m) => ({ default: m.TemplatesModal }))
 );
+const DedicatedSectionWindow = lazy(() =>
+  import('./components/DedicatedSectionWindow').then((m) => ({ default: m.DedicatedSectionWindow }))
+);
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
@@ -193,9 +196,16 @@ export default function App() {
   });
   const [historyItems, setHistoryItems] = useState<SavedWorkspaceItem[]>([]);
 
-  const [workspaceMode, setWorkspaceMode] = useState<'analyzer' | 'email'>(() => {
+  const [workspaceMode, setWorkspaceMode] = useState<
+    'analyzer' | 'email' | 'brief' | 'deliverables' | 'questions' | 'scope_shield'
+  >(() => {
     const q = new URLSearchParams(window.location.search);
-    return q.get('view') === 'email' || q.has('connected') || q.has('oauth_error') ? 'email' : 'analyzer';
+    if (q.get('view') === 'email' || q.has('connected') || q.has('oauth_error')) return 'email';
+    const view = q.get('view');
+    if (view === 'brief' || view === 'deliverables' || view === 'questions' || view === 'scope_shield') {
+      return view;
+    }
+    return 'analyzer';
   });
 
   useEffect(() => {
@@ -481,9 +491,17 @@ export default function App() {
     }
   };
 
+  const isDedicatedSectionWindow =
+    workspaceMode === 'brief' ||
+    workspaceMode === 'deliverables' ||
+    workspaceMode === 'questions' ||
+    workspaceMode === 'scope_shield';
+
   const sidebarActiveNav: NavSection =
     workspaceMode === 'email'
       ? 'email'
+      : isDedicatedSectionWindow
+      ? workspaceMode
       : activeTab === 'brief'
       ? 'brief'
       : activeTab === 'deliverables'
@@ -495,19 +513,19 @@ export default function App() {
       : 'analyzer';
 
   const handleSelectSidebarNav = (nav: NavSection) => {
-    if (nav === 'email') {
-      setWorkspaceMode('email');
+    if (
+      nav === 'email' ||
+      nav === 'brief' ||
+      nav === 'deliverables' ||
+      nav === 'questions' ||
+      nav === 'scope_shield'
+    ) {
+      setWorkspaceMode(nav);
       return;
     }
     setWorkspaceMode('analyzer');
     if (nav === 'analyzer') setActiveTab('requirements');
-    else if (nav === 'brief') setActiveTab('brief');
-    else if (nav === 'deliverables') setActiveTab('deliverables');
-    else if (nav === 'questions') setActiveTab('questions');
-    else if (nav === 'scope_shield') {
-      setReadinessFocus('scope_shield');
-      setActiveTab('readiness');
-    } else if (nav === 'readiness') {
+    else if (nav === 'readiness') {
       setReadinessFocus('readiness');
       setActiveTab('readiness');
     }
@@ -565,7 +583,17 @@ export default function App() {
               </button>
               <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                 <span className="font-semibold text-slate-800 dark:text-slate-200">
-                  {workspaceMode === 'email' ? 'Email Sync & Intelligence' : 'Request Analyzer Workspace'}
+                  {workspaceMode === 'email'
+                    ? 'Email Sync & Intelligence'
+                    : workspaceMode === 'brief'
+                    ? 'Project Brief Window'
+                    : workspaceMode === 'deliverables'
+                    ? 'Deliverables Checklist Window'
+                    : workspaceMode === 'questions'
+                    ? 'Client Questions Window'
+                    : workspaceMode === 'scope_shield'
+                    ? 'Scope Shield & Boundaries Window'
+                    : 'Request Analyzer Workspace'}
                 </span>
                 <span className="text-slate-300 dark:text-slate-700">•</span>
                 <span
@@ -695,6 +723,62 @@ export default function App() {
             }
           >
             <EmailIntegrationView onOpenInAnalyzer={handleOpenFromEmail} onNotify={showToast} />
+          </Suspense>
+        ) : isDedicatedSectionWindow ? (
+          <Suspense
+            fallback={
+              <div className="p-10 text-center text-xs text-slate-500">Loading Dedicated Studio Window...</div>
+            }
+          >
+            <DedicatedSectionWindow
+              kind={workspaceMode}
+              analysis={analysis}
+              editedSections={editedSections}
+              deliverables={deliverables}
+              questions={questions}
+              scopeShield={scopeShield}
+              thresholds={thresholds}
+              searchQuery={searchQuery}
+              isLoading={isLoading}
+              includeScopeShieldInExport={preferences.includeScopeShieldInExport}
+              onChangeSection={(key, content, provenance) => {
+                setEditedSections((prev) =>
+                  prev.map((sec) => (sec.key === key ? { ...sec, content, provenance } : sec))
+                );
+              }}
+              onResetSections={() => {
+                if (analysis) {
+                  setEditedSections(analysis.brief.sections);
+                  showToast('Brief edits reset to verified output.');
+                }
+              }}
+              onChangeDeliverables={setDeliverables}
+              onChangeQuestions={setQuestions}
+              onApplyClarifications={applyClarifications}
+              onChangeScopeShield={setScopeShield}
+              onResetScopeShield={() => {
+                if (analysis) {
+                  setScopeShield(analysis.scope_shield);
+                  showToast('Scope Shield clauses reset to generated defaults.');
+                }
+              }}
+              onRecomputeWithThresholds={(t) => {
+                setThresholds(t);
+                if (analysis) runAnalyze(analysis.ingested.raw_text, t);
+              }}
+              onViewEvidence={(target) => {
+                setWorkspaceMode('analyzer');
+                setActiveTab('requirements');
+                handleViewEvidence(target);
+              }}
+              onCopyText={copyToClipboard}
+              onBackToAnalyzer={() => {
+                setWorkspaceMode('analyzer');
+                setActiveTab('requirements');
+              }}
+              onOpenTemplates={() => setTemplatesOpen(true)}
+              onAnalyzeDemo={() => runAnalyze()}
+            />
           </Suspense>
         ) : (
           <div className={`max-w-[1440px] w-full mx-auto px-4 sm:px-6 ${preferences.compactMode ? 'py-2.5 space-y-2.5' : 'py-4 space-y-4'}`}>
