@@ -10,9 +10,20 @@
 
 .tech-grid-bg {
   background-image:
-    linear-gradient(to right, rgba(34, 211, 238, 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(34, 211, 238, 0.05) 1px, transparent 1px);
+    linear-gradient(to right, rgba(99, 102, 241, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(99, 102, 241, 0.04) 1px, transparent 1px);
   background-size: 32px 32px;
+}
+
+.dark .tech-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(34, 211, 238, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(34, 211, 238, 0.045) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.sidebar-gradient {
+  background: linear-gradient(180deg, #0b0d2a 0%, #10143c 55%, #16184c 100%);
 }
 
 @media print {

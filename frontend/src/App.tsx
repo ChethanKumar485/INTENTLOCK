@@ -1,51 +1,39 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Bell,
+  Briefcase,
   CheckCircle2,
+  ClipboardList,
   Copy,
+  Cpu,
   Download,
   Edit3,
   FileJson,
   FileText,
   HelpCircle,
-  Info,
   Lock,
-  Mail,
+  Menu,
   Moon,
+  Plus,
   Printer,
   RefreshCw,
-  RotateCcw,
+  Search,
+  Shield,
+  ShoppingCart,
+  Smartphone,
   Sparkles,
+  Store,
   Sun,
   Trash2,
   XCircle,
 } from 'lucide-react';
+import { AppSidebar, NavSection } from './components/AppSidebar';
 import { EvidenceHighlighter } from './components/EvidenceHighlighter';
+import { ReadinessInsightsRail } from './components/ReadinessInsightsRail';
 import { RequirementsTab } from './components/RequirementsTab';
+import { SavedWorkspaceItem } from './components/WorkspaceDrawers';
 import { DEMO_PRESETS } from './data/presets';
-
-const AboutModal = lazy(() => import('./components/AboutModal').then((m) => ({ default: m.AboutModal })));
-const BriefEditorTab = lazy(() => import('./components/BriefEditorTab').then((m) => ({ default: m.BriefEditorTab })));
-const DeliverablesTab = lazy(() => import('./components/DeliverablesTab').then((m) => ({ default: m.DeliverablesTab })));
-const QuestionnaireTab = lazy(() => import('./components/QuestionnaireTab').then((m) => ({ default: m.QuestionnaireTab })));
-const ScopeShieldReadinessTab = lazy(() =>
-  import('./components/ScopeShieldReadinessTab').then((m) => ({ default: m.ScopeShieldReadinessTab }))
-);
-const EmailIntegrationView = lazy(() =>
-  import('./components/EmailIntegrationView').then((m) => ({ default: m.EmailIntegrationView }))
-);
-
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
-
-async function fetchWithTimeout(input: string, init?: RequestInit, timeoutMs = 15000): Promise<Response> {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(`${API_BASE}${input}`, { ...init, signal: controller.signal });
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
 import {
   AnalysisResponse,
   BriefSection,
@@ -62,13 +50,87 @@ import {
   downloadFile,
 } from './utils/exporters';
 
+const AboutModal = lazy(() => import('./components/AboutModal').then((m) => ({ default: m.AboutModal })));
+const BriefEditorTab = lazy(() =>
+  import('./components/BriefEditorTab').then((m) => ({ default: m.BriefEditorTab }))
+);
+const DeliverablesTab = lazy(() =>
+  import('./components/DeliverablesTab').then((m) => ({ default: m.DeliverablesTab }))
+);
+const QuestionnaireTab = lazy(() =>
+  import('./components/QuestionnaireTab').then((m) => ({ default: m.QuestionnaireTab }))
+);
+const ScopeShieldReadinessTab = lazy(() =>
+  import('./components/ScopeShieldReadinessTab').then((m) => ({ default: m.ScopeShieldReadinessTab }))
+);
+const EmailIntegrationView = lazy(() =>
+  import('./components/EmailIntegrationView').then((m) => ({ default: m.EmailIntegrationView }))
+);
+const SavedRequestsModal = lazy(() =>
+  import('./components/WorkspaceDrawers').then((m) => ({ default: m.SavedRequestsModal }))
+);
+const HistoryModal = lazy(() =>
+  import('./components/WorkspaceDrawers').then((m) => ({ default: m.HistoryModal }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/WorkspaceDrawers').then((m) => ({ default: m.SettingsModal }))
+);
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+
+async function fetchWithTimeout(input: string, init?: RequestInit, timeoutMs = 15000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(`${API_BASE}${input}`, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 type RightTab = 'requirements' | 'brief' | 'deliverables' | 'questions' | 'readiness';
 
 const STORAGE_KEY = 'intentlock_local_draft_v1';
+const SAVED_KEY = 'intentlock_saved_requests_v1';
+const THEME_KEY = 'intentlock_theme_v1';
+
+const PRESET_META: Record<string, { icon: React.ReactNode; pillClass: string }> = {
+  bakery: {
+    icon: <Store className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />,
+    pillClass: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300',
+  },
+  mobile: {
+    icon: <Smartphone className="w-4 h-4 text-violet-600 dark:text-violet-400" />,
+    pillClass: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300',
+  },
+  ecommerce: {
+    icon: <ShoppingCart className="w-4 h-4 text-amber-600 dark:text-amber-400" />,
+    pillClass: 'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300',
+  },
+  portfolio: {
+    icon: <Briefcase className="w-4 h-4 text-purple-600 dark:text-purple-400" />,
+    pillClass: 'bg-teal-100 text-teal-700 dark:bg-teal-500/20 dark:text-teal-300',
+  },
+  bms: {
+    icon: <Cpu className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />,
+    pillClass: 'bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300',
+  },
+  contradiction: {
+    icon: <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400" />,
+    pillClass: 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300',
+  },
+};
 
 export default function App() {
-  const [darkMode, setDarkMode] = useState(true);
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(THEME_KEY) === 'dark';
+    } catch {
+      return false;
+    }
+  });
   const [rawText, setRawText] = useState(DEMO_PRESETS[0].text);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(DEMO_PRESETS[0].id);
   const [preferLlm, setPreferLlm] = useState(true);
   const [persistLocal, setPersistLocal] = useState(false);
 
@@ -81,19 +143,53 @@ export default function App() {
   const [isEditingSource, setIsEditingSource] = useState(true);
   const [activeTab, setActiveTab] = useState<RightTab>('requirements');
   const [activeTarget, setActiveTarget] = useState<EvidenceHighlightTarget | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [modelStatus, setModelStatus] = useState<ModelStatusResponse | null>(null);
+  const [emailConnected, setEmailConnected] = useState(false);
+  const [pendingEmailCount, setPendingEmailCount] = useState(0);
+
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [savedOpen, setSavedOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+
+  const [thresholds, setThresholds] = useState({
+    not_ready_max: 39,
+    clarification_required_max: 69,
+    nearly_ready_max: 89,
+  });
+
+  const [savedItems, setSavedItems] = useState<SavedWorkspaceItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(SAVED_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [historyItems, setHistoryItems] = useState<SavedWorkspaceItem[]>([]);
+
   const [workspaceMode, setWorkspaceMode] = useState<'analyzer' | 'email'>(() => {
     const q = new URLSearchParams(window.location.search);
     return q.get('view') === 'email' || q.has('connected') || q.has('oauth_error') ? 'email' : 'analyzer';
   });
 
+  const templatesRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
+    try {
+      localStorage.setItem(THEME_KEY, darkMode ? 'dark' : 'light');
+    } catch {
+      // ignore
+    }
   }, [darkMode]);
 
   useEffect(() => {
@@ -101,6 +197,16 @@ export default function App() {
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data) setModelStatus(data);
+      })
+      .catch(() => {});
+
+    fetch(`${API_BASE}/api/email/dashboard`, { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d) {
+          setEmailConnected((d.connected_accounts || []).length > 0);
+          setPendingEmailCount(d.pending_approvals || 0);
+        }
       })
       .catch(() => {});
 
@@ -112,19 +218,16 @@ export default function App() {
         if (parsed.persistLocal) setPersistLocal(true);
       }
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }, []);
 
   useEffect(() => {
     if (!persistLocal) return;
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ rawText, persistLocal: true })
-      );
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ rawText, persistLocal: true }));
     } catch {
-      // ignore quota errors
+      // ignore
     }
   }, [rawText, persistLocal]);
 
@@ -135,7 +238,7 @@ export default function App() {
     }, 3200);
   };
 
-  const syncAnalysisState = (data: AnalysisResponse) => {
+  const syncAnalysisState = (data: AnalysisResponse, recordHistory = true) => {
     setAnalysis(data);
     setEditedSections(data.brief.sections);
     setDeliverables(data.deliverables);
@@ -143,11 +246,25 @@ export default function App() {
     setScopeShield(data.scope_shield);
     setIsEditingSource(false);
     setActiveTarget(null);
+    if (recordHistory) {
+      setHistoryItems((prev) => [
+        {
+          id: `hist-${Date.now()}`,
+          title: data.brief.project_title || 'Client Request Analysis',
+          rawText: data.ingested.raw_text,
+          score: data.readiness.score,
+          band: data.readiness.band,
+          savedAt: new Date().toISOString(),
+          analysis: data,
+        },
+        ...prev.slice(0, 19),
+      ]);
+    }
   };
 
   const runAnalyze = async (
     textOverride?: string,
-    thresholds?: { not_ready_max: number; clarification_required_max: number; nearly_ready_max: number }
+    customThresholds?: { not_ready_max: number; clarification_required_max: number; nearly_ready_max: number }
   ) => {
     const input = (textOverride ?? rawText).trim();
     if (!input) {
@@ -163,7 +280,7 @@ export default function App() {
         body: JSON.stringify({
           raw_text: textOverride ?? rawText,
           prefer_llm: preferLlm,
-          thresholds: thresholds ?? undefined,
+          thresholds: customThresholds ?? thresholds,
         }),
       });
       if (!resp.ok) {
@@ -171,14 +288,14 @@ export default function App() {
         throw new Error(err.detail || `HTTP ${resp.status}`);
       }
       const data: AnalysisResponse = await resp.json();
-      syncAnalysisState(data);
+      syncAnalysisState(data, true);
       showToast(
         data.inference.mode === 'ollama'
           ? `Analyzed via local Ollama (${data.inference.model_name})`
           : 'Analyzed via deterministic fallback engine'
       );
-    } catch (e: any) {
-      setErrorMsg(e?.message || 'Unable to reach IntentLock backend.');
+    } catch (e: unknown) {
+      setErrorMsg(e instanceof Error ? e.message : 'Unable to reach IntentLock backend.');
     } finally {
       setIsLoading(false);
     }
@@ -213,10 +330,10 @@ export default function App() {
         throw new Error(err.detail || `HTTP ${resp.status}`);
       }
       const data: AnalysisResponse = await resp.json();
-      syncAnalysisState(data);
+      syncAnalysisState(data, false);
       showToast(`Applied ${answered.length} client clarification(s) & updated readiness score.`);
-    } catch (e: any) {
-      setErrorMsg(e?.message || 'Failed to recalculate readiness.');
+    } catch (e: unknown) {
+      setErrorMsg(e instanceof Error ? e.message : 'Failed to recalculate readiness.');
     } finally {
       setIsLoading(false);
     }
@@ -233,6 +350,7 @@ export default function App() {
 
   const handleClearSession = () => {
     setRawText('');
+    setSelectedPresetId('');
     setAnalysis(null);
     setEditedSections([]);
     setDeliverables([]);
@@ -261,575 +379,842 @@ export default function App() {
 
   const handleOpenFromEmail = (emailBody: string, precomputed?: AnalysisResponse) => {
     setRawText(emailBody);
+    setSelectedPresetId('');
     if (precomputed) {
-      setAnalysis(precomputed);
-      setEditedSections(precomputed.brief.sections);
-      setDeliverables(precomputed.deliverables);
-      setQuestions(precomputed.questions);
-      setScopeShield(precomputed.scope_shield);
-      setIsEditingSource(false);
+      syncAnalysisState(precomputed, true);
     }
     setWorkspaceMode('analyzer');
     showToast('Loaded synchronized email into Request Analyzer.');
   };
 
+  const handleSaveCurrent = () => {
+    if (!analysis) return;
+    const item: SavedWorkspaceItem = {
+      id: `sav-${Date.now()}`,
+      title: analysis.brief.project_title || 'Saved Project Brief',
+      rawText: analysis.ingested.raw_text,
+      score: analysis.readiness.score,
+      band: analysis.readiness.band,
+      savedAt: new Date().toISOString(),
+      analysis,
+    };
+    const next = [item, ...savedItems];
+    setSavedItems(next);
+    try {
+      localStorage.setItem(SAVED_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    showToast('Saved brief snapshot to local browser workspace.');
+  };
+
+  const handleDeleteSaved = (id: string) => {
+    const next = savedItems.filter((x) => x.id !== id);
+    setSavedItems(next);
+    try {
+      localStorage.setItem(SAVED_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleLoadSnapshot = (item: SavedWorkspaceItem) => {
+    setWorkspaceMode('analyzer');
+    setRawText(item.rawText);
+    setSelectedPresetId('');
+    if (item.analysis) {
+      syncAnalysisState(item.analysis, false);
+    } else {
+      setAnalysis(null);
+      setIsEditingSource(true);
+    }
+    showToast(`Loaded "${item.title}".`);
+  };
+
+  const sidebarActiveNav: NavSection =
+    workspaceMode === 'email'
+      ? 'email'
+      : activeTab === 'brief'
+      ? 'brief'
+      : activeTab === 'deliverables'
+      ? 'deliverables'
+      : activeTab === 'questions'
+      ? 'questions'
+      : activeTab === 'readiness'
+      ? 'readiness'
+      : 'analyzer';
+
+  const handleSelectSidebarNav = (nav: NavSection) => {
+    if (nav === 'email') {
+      setWorkspaceMode('email');
+      return;
+    }
+    setWorkspaceMode('analyzer');
+    if (nav === 'analyzer') setActiveTab('requirements');
+    else if (nav === 'brief') setActiveTab('brief');
+    else if (nav === 'deliverables') setActiveTab('deliverables');
+    else if (nav === 'questions') setActiveTab('questions');
+    else if (nav === 'scope_shield' || nav === 'readiness') setActiveTab('readiness');
+  };
+
   const blockingCount = analysis
     ? questions.filter((q) => q.priority === 'blocking' && !q.answer?.trim()).length
     : 0;
+  const conflictsCount = analysis?.contradictions.length ?? 0;
+  const injectionCount = analysis?.ingested.injection_alerts.length ?? 0;
+  const unreadAlerts = blockingCount + conflictsCount + injectionCount + pendingEmailCount;
 
-  const readinessColor = !analysis
-    ? 'text-slate-400'
-    : analysis.readiness.score >= 90
-    ? 'text-emerald-400'
-    : analysis.readiness.score >= 70
-    ? 'text-cyan-400'
-    : analysis.readiness.score >= 40
-    ? 'text-amber-400'
-    : 'text-red-400';
+  const readinessScore = analysis?.readiness.score ?? 0;
+  const readinessRingRadius = 22;
+  const readinessCircumference = 2 * Math.PI * readinessRingRadius;
+  const readinessDashOffset =
+    readinessCircumference - (Math.max(0, Math.min(100, readinessScore)) / 100) * readinessCircumference;
+
+  const charCount = rawText.length;
+  const wordCount = rawText.trim() ? rawText.trim().split(/\s+/).length : 0;
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-navy-950 text-slate-900 dark:text-slate-100 tech-grid-bg transition-colors">
-      {/* Top Navbar */}
-      <header className="no-print sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800/90 bg-white/90 dark:bg-navy-900/90 backdrop-blur-md">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <img
-              src="/logo-mark.png"
-              alt="IntentLock Logo"
-              className="w-10 h-10 rounded-xl object-cover border border-cyan-500/40 shadow-sm"
-            />
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-bold tracking-tight">IntentLock</h1>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30">
-                  Team Asterisk
+    <div className="min-h-screen flex bg-[#f4f5fb] dark:bg-navy-950 text-slate-900 dark:text-slate-100 tech-grid-bg transition-colors">
+      {/* Persistent Deep-Indigo Left Sidebar */}
+      <AppSidebar
+        activeNav={sidebarActiveNav}
+        onSelectNav={handleSelectSidebarNav}
+        emailConnected={emailConnected}
+        savedCount={savedItems.length}
+        historyCount={historyItems.length}
+        inferenceMode={analysis?.inference.mode ?? modelStatus?.default_inference_mode ?? 'deterministic_fallback'}
+        modelName={analysis?.inference.model_name ?? modelStatus?.ollama.active_model}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        onOpenSaved={() => setSavedOpen(true)}
+        onOpenHistory={() => setHistoryOpen(true)}
+        onScrollToTemplates={() => {
+          setWorkspaceMode('analyzer');
+          window.setTimeout(() => templatesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+        }}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenAbout={() => setAboutOpen(true)}
+      />
+
+      {/* Right Main Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Utility Header */}
+        <header className="no-print sticky top-0 z-20 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-navy-900/90 backdrop-blur-md">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="lg:hidden p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Open navigation menu"
+              >
+                <Menu className="w-4 h-4" />
+              </button>
+              <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                  {workspaceMode === 'email' ? 'Email Sync & Intelligence' : 'Request Analyzer Workspace'}
+                </span>
+                <span className="text-slate-300 dark:text-slate-700">•</span>
+                <span
+                  className={`font-mono text-[11px] px-2 py-0.5 rounded-full border ${
+                    (analysis?.inference.mode ?? modelStatus?.default_inference_mode) === 'ollama'
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {(analysis?.inference.mode ?? modelStatus?.default_inference_mode) === 'ollama'
+                    ? `Ollama: ${analysis?.inference.model_name ?? modelStatus?.ollama.active_model}`
+                    : 'Deterministic Fallback Mode'}
                 </span>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 hidden sm:block">
-                Capture Intent. Eliminate Assumptions.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Workspace Switcher */}
-            <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-navy-950 p-0.5">
-              <button
-                type="button"
-                onClick={() => setWorkspaceMode('analyzer')}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
-                  workspaceMode === 'analyzer'
-                    ? 'bg-cyan-600 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Request Analyzer
-              </button>
-              <button
-                type="button"
-                onClick={() => setWorkspaceMode('email')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
-                  workspaceMode === 'email'
-                    ? 'bg-cyan-600 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Mail className="w-3.5 h-3.5" />
-                Email Sync
-              </button>
             </div>
 
-            {/* Honest Inference Mode Pill */}
-            <div
-              className={`text-[11px] font-mono px-2.5 py-1.5 rounded-lg border flex items-center gap-1.5 ${
-                (analysis?.inference.mode ?? modelStatus?.default_inference_mode) === 'ollama'
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                  : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
-              }`}
-              title={
-                analysis?.inference.fallback_reason ||
-                modelStatus?.ollama.reason ||
-                'Reports whether local Ollama LLM or deterministic fallback is active'
-              }
-            >
-              <span className="w-2 h-2 rounded-full bg-current" />
-              {(analysis?.inference.mode ?? modelStatus?.default_inference_mode) === 'ollama'
-                ? `Ollama: ${analysis?.inference.model_name ?? modelStatus?.ollama.active_model}`
-                : 'Deterministic Fallback Mode'}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setAboutOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-            >
-              <Info className="w-3.5 h-3.5 text-cyan-500" />
-              About
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setDarkMode((d) => !d)}
-              className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-              aria-label="Toggle dark/light theme"
-              title="Toggle Dark / Light Mode"
-            >
-              {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-700" />}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Top Summary Metrics Bar */}
-      {workspaceMode === 'email' ? (
-        <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Loading Email Intelligence Workspace...</div>}>
-          <EmailIntegrationView
-            onOpenInAnalyzer={handleOpenFromEmail}
-            onNotify={showToast}
-          />
-        </Suspense>
-      ) : (
-        <>
-      <div className="no-print border-b border-slate-200 dark:border-slate-800/80 bg-white/60 dark:bg-navy-900/60">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 flex-1">
-            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-navy-950/70 px-3 py-1.5">
-              <div className="text-[10px] font-mono uppercase text-slate-500">Scope Readiness</div>
-              <div className={`text-base font-bold font-mono ${readinessColor}`}>
-                {analysis ? `${analysis.readiness.score}/100 · ${analysis.readiness.band}` : '— / 100'}
-              </div>
-            </div>
-            <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3 py-1.5">
-              <div className="text-[10px] font-mono uppercase text-emerald-600 dark:text-emerald-400">Confirmed</div>
-              <div className="text-base font-bold font-mono text-emerald-600 dark:text-emerald-300 flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4" />
-                {analysis ? analysis.confirmed_requirements.length : 0}
-              </div>
-            </div>
-            <div className="rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-1.5">
-              <div className="text-[10px] font-mono uppercase text-amber-600 dark:text-amber-400">Unclear</div>
-              <div className="text-base font-bold font-mono text-amber-600 dark:text-amber-300 flex items-center gap-1.5">
-                <HelpCircle className="w-4 h-4" />
-                {analysis ? analysis.unclear_requirements.length : 0}
-              </div>
-            </div>
-            <div className="rounded-lg border border-red-500/25 bg-red-500/5 px-3 py-1.5">
-              <div className="text-[10px] font-mono uppercase text-red-600 dark:text-red-400">Missing (TBC)</div>
-              <div className="text-base font-bold font-mono text-red-600 dark:text-red-300 flex items-center gap-1.5">
-                <XCircle className="w-4 h-4" />
-                {analysis ? analysis.missing_requirements.length : 0}
-              </div>
-            </div>
-            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-navy-950/70 px-3 py-1.5 col-span-2 sm:col-span-1">
-              <div className="text-[10px] font-mono uppercase text-slate-500">Blocking Qs</div>
-              <div className="text-base font-bold font-mono text-cyan-600 dark:text-cyan-400">
-                {blockingCount}
-              </div>
-            </div>
-          </div>
-
-          {/* Quick Export Actions */}
-          {analysis && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setActiveTab('brief')}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                Edit Brief
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  copyToClipboard(
-                    'Project Brief',
-                    buildMarkdownBrief(analysis, editedSections, deliverables, questions, scopeShield)
-                  )
-                }
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                Copy Brief
-              </button>
-              <button
-                type="button"
-                onClick={() => copyToClipboard('Client Questions', buildQuestionnaireText(questions))}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                Copy Qs
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  downloadFile(
-                    'intentlock-project-brief.md',
-                    buildMarkdownBrief(analysis, editedSections, deliverables, questions, scopeShield),
-                    'text/markdown'
-                  )
-                }
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-              >
-                <Download className="w-3.5 h-3.5" />
-                .MD
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  downloadFile(
-                    'intentlock-analysis.json',
-                    JSON.stringify(
-                      {
-                        ...analysis,
-                        brief: { ...analysis.brief, sections: editedSections },
-                        deliverables,
-                        questions,
-                        scope_shield: scopeShield,
-                      },
-                      null,
-                      2
-                    ),
-                    'application/json'
-                  )
-                }
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-              >
-                <FileJson className="w-3.5 h-3.5" />
-                .JSON
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                Print
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Print-Friendly Header (only visible in Print) */}
-      {analysis && (
-        <div className="hidden print-only p-6 border-b border-slate-300">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-2xl font-bold">{analysis.brief.project_title}</h1>
-              <p className="text-sm text-slate-600">
-                Generated by IntentLock (Team Asterisk) · Readiness: {analysis.readiness.score}/100 ({analysis.readiness.band})
-              </p>
-            </div>
-            <img src="/logo-full.jpg" alt="Project Logo" className="h-16 rounded" />
-          </div>
-        </div>
-      )}
-
-      {/* Toast & Error Notifications */}
-      {toastMsg && (
-        <div className="no-print fixed bottom-5 right-5 z-40 rounded-xl border border-cyan-500/40 bg-navy-900 text-cyan-100 px-4 py-2.5 text-xs shadow-xl">
-          {toastMsg}
-        </div>
-      )}
-
-      {/* Main Split-Screen Workspace */}
-      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 py-5 grid lg:grid-cols-12 gap-5 items-start">
-        {/* LEFT PANEL: Client Input & Immutable Evidence Viewer */}
-        <section className="no-print lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/85 dark:bg-navy-900/85 backdrop-blur-sm p-4 sm:p-5 space-y-4 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold flex items-center gap-2">
-              <FileText className="w-4 h-4 text-cyan-500" />
-              Client Request Intake
-            </h2>
-            <div className="flex items-center gap-1.5">
-              {analysis && (
-                <button
-                  type="button"
-                  onClick={() => setIsEditingSource((v) => !v)}
-                  className="px-2.5 py-1 rounded-lg text-xs border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-                >
-                  {isEditingSource ? 'View Locked Evidence' : 'Edit / New Request'}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleClearSession}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs border border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10 transition"
-                title="Wipe session and localStorage draft"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                Clear
-              </button>
-            </div>
-          </div>
-
-          {/* Built-in Demo Presets */}
-          <div className="space-y-1.5">
-            <div className="text-[11px] font-mono uppercase text-slate-500 dark:text-slate-400">
-              Demonstration Presets
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {DEMO_PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => {
-                    setRawText(p.text);
-                    setIsEditingSource(true);
-                    runAnalyze(p.text);
-                  }}
-                  className="text-[11px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-navy-950 hover:border-cyan-500 transition flex items-center gap-1.5"
-                >
-                  <span>{p.label}</span>
-                  <span className="text-[9px] font-mono px-1 rounded bg-cyan-500/15 text-cyan-700 dark:text-cyan-300">
-                    {p.badge}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Input Textarea OR Immutable Evidence Highlighter */}
-          {isEditingSource || !analysis ? (
-            <div className="space-y-2.5">
-              <label htmlFor="client-request-input" className="sr-only">
-                Paste unstructured client message
-              </label>
-              <textarea
-                id="client-request-input"
-                rows={9}
-                value={rawText}
-                onChange={(e) => setRawText(e.target.value)}
-                placeholder="Paste a single client email, WhatsApp message, or discovery note here..."
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-navy-950 p-3.5 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-cyan-500"
-              />
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-mono text-[11px] text-slate-500">
-                  {rawText.length} / 25,000 chars · Zero external integrations
-                </span>
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={preferLlm}
-                    onChange={(e) => setPreferLlm(e.target.checked)}
-                    className="accent-cyan-500"
-                  />
-                  Prefer Local Ollama LLM (auto-fallback if offline)
-                </label>
-              </div>
-            </div>
-          ) : (
-            <EvidenceHighlighter
-              ingested={analysis.ingested}
-              confirmed={analysis.confirmed_requirements}
-              unclear={analysis.unclear_requirements}
-              contradictions={analysis.contradictions}
-              activeTarget={activeTarget}
-              onSelectSpan={handleSelectSpan}
-            />
-          )}
-
-          {errorMsg && (
-            <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          {/* Primary Analyze / Reanalyze Buttons */}
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={isLoading}
-              onClick={() => runAnalyze()}
-              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-teal-600 hover:from-cyan-500 hover:to-teal-500 text-white font-semibold text-sm shadow-md disabled:opacity-50 transition"
-            >
-              {isLoading ? (
-                <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                  Running 5-Stage Gate...
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-4 h-4" />
-                  {analysis ? 'Reanalyze Request' : 'Analyze Request'}
-                </>
-              )}
-            </button>
-            {analysis && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEditingSource(true);
-                  setActiveTarget(null);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium transition"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                New Analysis
-              </button>
-            )}
-          </div>
-
-          {/* Privacy & Optional Local Storage Disclosure */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-navy-950/60 p-3 text-[11px] text-slate-600 dark:text-slate-400 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
-                <Lock className="w-3.5 h-3.5 text-teal-500" />
-                Privacy-First Stateless Processing
-              </span>
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <div className="flex items-center gap-2.5 flex-1 justify-end max-w-2xl">
+              {/* Live Search Bar */}
+              <div className="relative flex-1 max-w-xs sm:max-w-sm">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                 <input
-                  type="checkbox"
-                  checked={persistLocal}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setPersistLocal(checked);
-                    if (!checked) localStorage.removeItem(STORAGE_KEY);
-                  }}
-                  className="accent-cyan-500"
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search requests, briefs, deliverables..."
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-navy-950 pl-9 pr-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/35"
                 />
-                Save draft locally
-              </label>
-            </div>
-            <p>
-              Client requests are never stored in a server database or logged. Browser <code className="font-mono">localStorage</code> draft persistence is strictly opt-in on your device.
-            </p>
-          </div>
-        </section>
+              </div>
 
-        {/* RIGHT PANEL: Verified Workspace */}
-        <section className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/85 dark:bg-navy-900/85 backdrop-blur-sm p-4 sm:p-5 space-y-4 shadow-sm min-h-[540px]">
-          {!analysis ? (
-            <div className="h-full min-h-[460px] flex flex-col items-center justify-center text-center px-6 space-y-4">
-              <img
-                src="/logo-full.jpg"
-                alt="IntentLock Brand Emblem"
-                className="w-60 rounded-2xl border border-cyan-500/30 shadow-lg"
-              />
-              <div className="max-w-md space-y-2">
-                <h2 className="text-lg font-bold">Zero Silent Assumptions</h2>
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Paste any unstructured email or chat message on the left—or click a demonstration preset—to run IntentLock’s 5-stage Hybrid Requirement Intelligence Engine. Every confirmed requirement will be locked to an exact verbatim quote.
+              {/* Notifications Popover */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setNotifOpen((v) => !v)}
+                  className="relative p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                  aria-label="Notifications"
+                >
+                  <Bell className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+                  {unreadAlerts > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-indigo-600 text-white text-[10px] font-bold flex items-center justify-center">
+                      {unreadAlerts}
+                    </span>
+                  )}
+                </button>
+                {notifOpen && (
+                  <div className="absolute right-0 mt-2 w-72 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-navy-900 shadow-xl p-3 space-y-2 text-xs z-40">
+                    <div className="font-bold text-slate-800 dark:text-slate-100 pb-1 border-b border-slate-100 dark:border-slate-800">
+                      Workspace Alerts ({unreadAlerts})
+                    </div>
+                    {unreadAlerts === 0 ? (
+                      <p className="text-slate-500 py-2">No open blocking questions, conflicts, or pending reviews.</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {blockingCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWorkspaceMode('analyzer');
+                              setActiveTab('questions');
+                              setNotifOpen(false);
+                            }}
+                            className="w-full text-left p-2 rounded-lg bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:opacity-90"
+                          >
+                            {blockingCount} blocking client question(s) open
+                          </button>
+                        )}
+                        {conflictsCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWorkspaceMode('analyzer');
+                              setActiveTab('requirements');
+                              setNotifOpen(false);
+                            }}
+                            className="w-full text-left p-2 rounded-lg bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:opacity-90"
+                          >
+                            {conflictsCount} scope contradiction(s) flagged
+                          </button>
+                        )}
+                        {pendingEmailCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWorkspaceMode('email');
+                              setNotifOpen(false);
+                            }}
+                            className="w-full text-left p-2 rounded-lg bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:opacity-90"
+                          >
+                            {pendingEmailCount} synced email(s) pending review
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setDarkMode((d) => !d)}
+                className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                aria-label="Toggle dark/light theme"
+                title="Toggle Studio Light / Deep Navy Dark Mode"
+              >
+                {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-600" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAboutOpen(true)}
+                className="inline-flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-full border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                title="About Team Asterisk & IntentLock"
+              >
+                <span className="w-7 h-7 rounded-full bg-gradient-to-br from-indigo-600 to-violet-600 text-white text-xs font-bold flex items-center justify-center">
+                  TA
+                </span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Main View Area */}
+        {workspaceMode === 'email' ? (
+          <Suspense
+            fallback={
+              <div className="p-10 text-center text-xs text-slate-500">Loading Email Intelligence Workspace...</div>
+            }
+          >
+            <EmailIntegrationView onOpenInAnalyzer={handleOpenFromEmail} onNotify={showToast} />
+          </Suspense>
+        ) : (
+          <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-4 space-y-4">
+            {/* Hero Banner */}
+            <section className="no-print rounded-2xl border border-indigo-200/70 dark:border-indigo-500/25 bg-gradient-to-r from-indigo-50 via-white to-violet-50/90 dark:from-navy-900 dark:via-navy-900 dark:to-indigo-950/60 px-5 py-4 flex items-center justify-between gap-4 shadow-sm">
+              <div className="space-y-1">
+                <h1 className="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-snug">
+                  Turn Client Requests into{' '}
+                  <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-500">
+                    Clear, Verified &amp; Actionable Project Briefs
+                  </span>
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                  AI-powered requirement analysis with zero assumptions · Evidence-locked by Team Asterisk
                 </p>
               </div>
+              {/* Clean Vector Illustration matching studio card */}
+              <div className="hidden md:flex items-center gap-3 shrink-0 pr-2" aria-hidden="true">
+                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-500/15 to-cyan-500/20 border border-indigo-300/50 dark:border-indigo-500/30 flex items-center justify-center shadow-inner">
+                  <ClipboardList className="w-8 h-8 text-indigo-600 dark:text-cyan-400" />
+                </div>
+              </div>
+            </section>
+
+            {/* 5 Pastel KPI Summary Cards Row */}
+            <section className="no-print grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3">
+              {/* 1. Analysis Readiness */}
               <button
                 type="button"
-                onClick={() => runAnalyze()}
-                className="px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-semibold transition"
+                onClick={() => setActiveTab('readiness')}
+                className="text-left rounded-2xl border border-indigo-200/80 dark:border-indigo-500/30 bg-white dark:bg-navy-900/90 px-4 py-3 flex items-center gap-3 shadow-sm hover:border-indigo-400 transition"
               >
-                Run Demo: Bakery Website Request
+                <div className="relative w-12 h-12 shrink-0">
+                  <svg viewBox="0 0 56 56" className="w-12 h-12 -rotate-90">
+                    <circle
+                      cx="28"
+                      cy="28"
+                      r={readinessRingRadius}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="5"
+                      className="text-slate-200 dark:text-slate-800"
+                    />
+                    <circle
+                      cx="28"
+                      cy="28"
+                      r={readinessRingRadius}
+                      fill="none"
+                      stroke="#6366f1"
+                      strokeWidth="5"
+                      strokeLinecap="round"
+                      strokeDasharray={readinessCircumference}
+                      strokeDashoffset={analysis ? readinessDashOffset : readinessCircumference}
+                    />
+                  </svg>
+                  <span className="absolute inset-0 flex items-center justify-center text-[11px] font-bold font-mono text-indigo-600 dark:text-indigo-300">
+                    {analysis ? `${readinessScore}%` : '—'}
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">Analysis Readiness</div>
+                  <div className="text-xs font-bold font-mono text-rose-600 dark:text-rose-400 truncate mt-0.5">
+                    {analysis ? `${readinessScore} / 100 · ${analysis.readiness.band}` : 'Run analysis'}
+                  </div>
+                </div>
               </button>
-            </div>
-          ) : (
-            <>
-              {/* Tab Bar */}
-              <div className="no-print flex flex-wrap gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-3" role="tablist">
-                {(
-                  [
-                    ['requirements', `Tri-State (${analysis.confirmed_requirements.length}/${analysis.unclear_requirements.length}/${analysis.missing_requirements.length})`],
-                    ['brief', 'Project Brief (14)'],
-                    ['deliverables', `Deliverables (${deliverables.length})`],
-                    ['questions', `Questions (${questions.length})`],
-                    ['readiness', `Scope Shield & Readiness (${analysis.readiness.score})`],
-                  ] as Array<[RightTab, string]>
-                ).map(([tabKey, label]) => (
-                  <button
-                    key={tabKey}
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === tabKey}
-                    onClick={() => setActiveTab(tabKey)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-                      activeTab === tabKey
-                        ? 'bg-cyan-600 text-white shadow-sm'
-                        : 'bg-slate-100 dark:bg-navy-950 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+
+              {/* 2. Confirmed */}
+              <button
+                type="button"
+                onClick={() => setActiveTab('requirements')}
+                className="text-left rounded-2xl border border-emerald-200 dark:border-emerald-500/30 bg-gradient-to-br from-emerald-50 to-white dark:from-emerald-950/30 dark:to-navy-900 px-4 py-3 shadow-sm hover:border-emerald-400 transition"
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 className="w-4 h-4" />
+                  Confirmed
+                </div>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="text-2xl font-extrabold font-mono text-slate-900 dark:text-white">
+                    {analysis ? analysis.confirmed_requirements.length : 0}
+                  </span>
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                    Evidence-Locked
+                  </span>
+                </div>
+              </button>
+
+              {/* 3. Unclear */}
+              <button
+                type="button"
+                onClick={() => setActiveTab('requirements')}
+                className="text-left rounded-2xl border border-amber-200 dark:border-amber-500/30 bg-gradient-to-br from-amber-50 to-white dark:from-amber-950/25 dark:to-navy-900 px-4 py-3 shadow-sm hover:border-amber-400 transition"
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                  <HelpCircle className="w-4 h-4" />
+                  Unclear
+                </div>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="text-2xl font-extrabold font-mono text-slate-900 dark:text-white">
+                    {analysis ? analysis.unclear_requirements.length : 0}
+                  </span>
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                    Ambiguous
+                  </span>
+                </div>
+              </button>
+
+              {/* 4. Missing (Info) */}
+              <button
+                type="button"
+                onClick={() => setActiveTab('requirements')}
+                className="text-left rounded-2xl border border-rose-200 dark:border-rose-500/30 bg-gradient-to-br from-rose-50 to-white dark:from-rose-950/25 dark:to-navy-900 px-4 py-3 shadow-sm hover:border-rose-400 transition"
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                  <XCircle className="w-4 h-4" />
+                  Missing (Info)
+                </div>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="text-2xl font-extrabold font-mono text-slate-900 dark:text-white">
+                    {analysis ? analysis.missing_requirements.length : 0}
+                  </span>
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300">
+                    [To be confirmed]
+                  </span>
+                </div>
+              </button>
+
+              {/* 5. Blocking Gaps & Conflicts */}
+              <button
+                type="button"
+                onClick={() => setActiveTab('questions')}
+                className="text-left rounded-2xl border border-violet-200 dark:border-violet-500/30 bg-gradient-to-br from-violet-50 to-white dark:from-violet-950/25 dark:to-navy-900 px-4 py-3 shadow-sm hover:border-violet-400 transition"
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-violet-700 dark:text-violet-300">
+                  <Shield className="w-4 h-4" />
+                  Blocking Gaps
+                </div>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="text-2xl font-extrabold font-mono text-slate-900 dark:text-white">
+                    {blockingCount + conflictsCount}
+                  </span>
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-700 dark:text-violet-300">
+                    {conflictsCount > 0 ? `${conflictsCount} conflict(s)` : 'Questions'}
+                  </span>
+                </div>
+              </button>
+            </section>
+
+            {/* Feedback Toasts & Errors */}
+            {toastMsg && (
+              <div className="no-print rounded-xl border border-indigo-400/40 bg-indigo-500/10 px-4 py-2 text-xs text-indigo-700 dark:text-cyan-200 font-medium">
+                {toastMsg}
               </div>
+            )}
+            {errorMsg && (
+              <div className="no-print rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-200 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                {errorMsg}
+              </div>
+            )}
 
-              {/* Active Tab Content */}
-              {activeTab === 'requirements' && (
-                <RequirementsTab
-                  confirmed={analysis.confirmed_requirements}
-                  unclear={analysis.unclear_requirements}
-                  missing={analysis.missing_requirements}
-                  contradictions={analysis.contradictions}
-                  activeTarget={activeTarget}
-                  onViewEvidence={handleViewEvidence}
-                  onCopyText={copyToClipboard}
+            {/* 3-Column Studio Workspace */}
+            <main className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              {/* LEFT COLUMN: Client Request Intake */}
+              <section className="no-print lg:col-span-4 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-navy-900/90 p-4 space-y-4 shadow-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold flex items-center gap-2">
+                    <span className="w-7 h-7 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                      <FileText className="w-4 h-4" />
+                    </span>
+                    Client Request Intake
+                  </h2>
+                  <div className="flex items-center gap-1.5">
+                    {analysis && (
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingSource((v) => !v)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        {isEditingSource ? 'Evidence View' : 'Edit / New'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleClearSession}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear
+                    </button>
+                  </div>
+                </div>
+
+                {/* 6 Preset Template Cards */}
+                <div ref={templatesRef} className="space-y-2">
+                  <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Choose Template (Optional)
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {DEMO_PRESETS.map((p) => {
+                      const meta = PRESET_META[p.id] || PRESET_META.bakery;
+                      const isSel = selectedPresetId === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedPresetId(p.id);
+                            setRawText(p.text);
+                            setIsEditingSource(true);
+                          }}
+                          className={`rounded-xl border p-2 text-left transition flex flex-col justify-between gap-1.5 ${
+                            isSel
+                              ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-500/15 ring-1 ring-indigo-500/40'
+                              : 'border-slate-200 dark:border-slate-800 hover:border-indigo-300 bg-slate-50/60 dark:bg-navy-950/60'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-1">
+                            {meta.icon}
+                            {isSel && <CheckCircle2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
+                          </div>
+                          <div className="text-[11px] font-semibold leading-tight text-slate-800 dark:text-slate-100 line-clamp-2">
+                            {p.label.replace(' (PPTX Demo)', '')}
+                          </div>
+                          <span className={`self-start text-[10px] font-semibold px-1.5 py-0.5 rounded ${meta.pillClass}`}>
+                            {p.badge}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Source Text Input / Highlighted Evidence */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">Input Your Source Text</span>
+                    <span className="font-mono text-[11px] text-slate-400">
+                      ({charCount} chars · {wordCount} words)
+                    </span>
+                  </div>
+
+                  {isEditingSource || !analysis ? (
+                    <textarea
+                      rows={5}
+                      value={rawText}
+                      onChange={(e) => {
+                        setRawText(e.target.value);
+                        setSelectedPresetId('');
+                      }}
+                      placeholder="Paste client email, WhatsApp message, or chat request here..."
+                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-navy-950 p-3 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                    />
+                  ) : (
+                    <EvidenceHighlighter
+                      ingested={analysis.ingested}
+                      confirmed={analysis.confirmed_requirements}
+                      unclear={analysis.unclear_requirements}
+                      contradictions={analysis.contradictions}
+                      activeTarget={activeTarget}
+                      onSelectSpan={handleSelectSpan}
+                    />
+                  )}
+                </div>
+
+                {/* Primary CTA Row */}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isLoading || !rawText.trim()}
+                    onClick={() => runAnalyze()}
+                    className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-xs sm:text-sm text-white bg-gradient-to-r from-violet-600 via-indigo-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 disabled:opacity-50 shadow-md shadow-indigo-500/25 transition"
+                  >
+                    {isLoading ? (
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-4 h-4" />
+                    )}
+                    {isLoading ? 'Analyzing...' : analysis ? 'Reanalyze Request' : 'Analyze Request'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearSession}
+                    className="inline-flex items-center gap-1 px-3 py-2.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    New Analysis
+                  </button>
+                </div>
+
+                {/* Privacy-First Footer Card */}
+                <div className="rounded-xl border border-indigo-200/70 dark:border-indigo-500/25 bg-indigo-50/60 dark:bg-indigo-950/30 p-3 flex items-start justify-between gap-2 text-[11px]">
+                  <div className="space-y-1">
+                    <div className="font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5 text-indigo-600 dark:text-cyan-400" />
+                      Privacy-First Stateless Processing
+                    </div>
+                    <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
+                      Manual requests are analyzed ephemerally with zero server logs. Local drafts stay strictly on your device.
+                    </p>
+                    <label className="inline-flex items-center gap-1.5 pt-1 text-slate-700 dark:text-slate-200 cursor-pointer font-medium">
+                      <input
+                        type="checkbox"
+                        checked={persistLocal}
+                        onChange={(e) => setPersistLocal(e.target.checked)}
+                        className="accent-indigo-600"
+                      />
+                      Save draft locally
+                    </label>
+                  </div>
+                  <Shield className="w-8 h-8 text-indigo-500/40 shrink-0 mt-1" />
+                </div>
+              </section>
+
+              {/* CENTER COLUMN: Analysis Results Workspace */}
+              <section className="lg:col-span-5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-navy-900/90 p-4 space-y-4 shadow-sm">
+                <div className="no-print flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold flex items-center gap-2">
+                    <span className="w-7 h-7 rounded-lg bg-violet-500/10 text-violet-600 dark:text-violet-400 flex items-center justify-center font-mono text-xs font-bold">
+                      |||
+                    </span>
+                    Analysis Results
+                  </h2>
+
+                  {analysis && (
+                    <div className="flex flex-wrap items-center gap-1.5 relative">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyToClipboard(
+                            'Project Brief',
+                            buildMarkdownBrief(analysis, editedSections, deliverables, questions, scopeShield)
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy Brief
+                      </button>
+
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() => setExportMenuOpen((v) => !v)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Export
+                        </button>
+                        {exportMenuOpen && (
+                          <div className="absolute right-0 mt-1 w-44 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-navy-900 shadow-lg p-1 z-30 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                downloadFile(
+                                  'intentlock-project-brief.md',
+                                  buildMarkdownBrief(analysis, editedSections, deliverables, questions, scopeShield),
+                                  'text/markdown'
+                                );
+                                setExportMenuOpen(false);
+                              }}
+                              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                            >
+                              <FileText className="w-3.5 h-3.5 text-indigo-500" />
+                              Export Markdown (.md)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                downloadFile(
+                                  'intentlock-analysis.json',
+                                  JSON.stringify(analysis, null, 2),
+                                  'application/json'
+                                );
+                                setExportMenuOpen(false);
+                              }}
+                              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                            >
+                              <FileJson className="w-3.5 h-3.5 text-cyan-500" />
+                              Export JSON (.json)
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => window.print()}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        Print
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Pill Sub-Tabs */}
+                <div className="no-print flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ['requirements', `Tri-State (${analysis ? analysis.confirmed_requirements.length : 0}/${analysis ? analysis.missing_requirements.length : 0})`],
+                      ['brief', `Project Brief (${editedSections.length || 14})`],
+                      ['deliverables', `Deliverables (${deliverables.length})`],
+                      ['questions', `Questions (${questions.length})`],
+                      ['readiness', `Scope Shield (${scopeShield.length})`],
+                    ] as Array<[RightTab, string]>
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setActiveTab(id)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                        activeTab === id
+                          ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm'
+                          : 'border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-navy-950 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {!analysis ? (
+                  <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2.5">
+                    <Sparkles className="w-9 h-9 text-indigo-500 mx-auto" />
+                    <h3 className="text-sm font-bold">Ready for Zero-Assumption Verification</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
+                      Select a template or paste any unstructured client message on the left and click{' '}
+                      <strong>Analyze Request</strong> to inspect verified quotes, unclear expressions, and missing scope decisions.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {activeTab === 'requirements' && (
+                      <RequirementsTab
+                        confirmed={analysis.confirmed_requirements}
+                        unclear={analysis.unclear_requirements}
+                        missing={analysis.missing_requirements}
+                        contradictions={analysis.contradictions}
+                        activeTarget={activeTarget}
+                        searchQuery={searchQuery}
+                        onViewEvidence={handleViewEvidence}
+                        onCopyText={copyToClipboard}
+                      />
+                    )}
+
+                    {activeTab === 'brief' && (
+                      <Suspense fallback={<div className="p-4 text-xs text-slate-500">Loading brief editor...</div>}>
+                        <BriefEditorTab
+                          sections={editedSections}
+                          onChangeSection={(key, content, provenance) =>
+                            setEditedSections((prev) =>
+                              prev.map((sec) => (sec.key === key ? { ...sec, content, provenance } : sec))
+                            )
+                          }
+                          onResetSections={() => {
+                            setEditedSections(analysis.brief.sections);
+                            showToast('Brief edits reset to verified output.');
+                          }}
+                        />
+                      </Suspense>
+                    )}
+
+                    {activeTab === 'deliverables' && (
+                      <Suspense fallback={<div className="p-4 text-xs text-slate-500">Loading checklist...</div>}>
+                        <DeliverablesTab
+                          deliverables={deliverables}
+                          onChange={setDeliverables}
+                          onViewEvidence={handleViewEvidence}
+                          onCopyDeliverables={() =>
+                            copyToClipboard('Deliverables Checklist', buildDeliverablesText(deliverables))
+                          }
+                        />
+                      </Suspense>
+                    )}
+
+                    {activeTab === 'questions' && (
+                      <Suspense fallback={<div className="p-4 text-xs text-slate-500">Loading questionnaire...</div>}>
+                        <QuestionnaireTab
+                          questions={questions}
+                          onChangeQuestions={setQuestions}
+                          onApplyClarifications={applyClarifications}
+                          isApplying={isLoading}
+                          onCopyQuestions={() =>
+                            copyToClipboard('Client Questionnaire', buildQuestionnaireText(questions))
+                          }
+                        />
+                      </Suspense>
+                    )}
+
+                    {activeTab === 'readiness' && (
+                      <Suspense fallback={<div className="p-4 text-xs text-slate-500">Loading readiness &amp; audit...</div>}>
+                        <ScopeShieldReadinessTab
+                          readiness={analysis.readiness}
+                          scopeShield={scopeShield}
+                          auditLog={analysis.verification_audit}
+                          riskIndicators={analysis.risk_indicators}
+                          onChangeScopeShield={setScopeShield}
+                          onRecomputeWithThresholds={(t) => {
+                            setThresholds(t);
+                            runAnalyze(analysis.ingested.raw_text, t);
+                          }}
+                        />
+                      </Suspense>
+                    )}
+                  </>
+                )}
+              </section>
+
+              {/* RIGHT COLUMN: Readiness Gauge, Key Insights & Suggested Actions */}
+              <aside className="no-print lg:col-span-3">
+                <ReadinessInsightsRail
+                  analysis={analysis}
+                  blockingCount={blockingCount}
+                  onJumpToTab={(t) => setActiveTab(t)}
+                  onHighlightFirstUnclear={() => {
+                    if (analysis?.unclear_requirements[0]) {
+                      const u = analysis.unclear_requirements[0];
+                      setActiveTab('requirements');
+                      handleViewEvidence({
+                        start: u.start,
+                        end: u.end,
+                        kind: 'unclear',
+                        itemId: u.id,
+                        label: `Unclear: ${u.ambiguous_expression}`,
+                      });
+                    }
+                  }}
                 />
-              )}
+              </aside>
+            </main>
+          </div>
+        )}
+      </div>
 
-              {activeTab === 'brief' && (
-                <Suspense fallback={<div className="p-4 text-xs text-slate-500">Loading editor...</div>}>
-                  <BriefEditorTab
-                    sections={editedSections}
-                    onChangeSection={(key, content, provenance) =>
-                      setEditedSections((prev) =>
-                        prev.map((s) => (s.key === key ? { ...s, content, provenance } : s))
-                      )
-                    }
-                    onResetSections={() => {
-                      setEditedSections(analysis.brief.sections);
-                      showToast('Brief edits reset to verified output.');
-                    }}
-                  />
-                </Suspense>
-              )}
-
-              {activeTab === 'deliverables' && (
-                <Suspense fallback={<div className="p-4 text-xs text-slate-500">Loading checklist...</div>}>
-                  <DeliverablesTab
-                    deliverables={deliverables}
-                    onChange={setDeliverables}
-                    onViewEvidence={handleViewEvidence}
-                    onCopyDeliverables={() =>
-                      copyToClipboard('Deliverables Checklist', buildDeliverablesText(deliverables))
-                    }
-                  />
-                </Suspense>
-              )}
-
-              {activeTab === 'questions' && (
-                <Suspense fallback={<div className="p-4 text-xs text-slate-500">Loading questionnaire...</div>}>
-                  <QuestionnaireTab
-                    questions={questions}
-                    onChangeQuestions={setQuestions}
-                    onApplyClarifications={applyClarifications}
-                    isApplying={isLoading}
-                    onCopyQuestions={() =>
-                      copyToClipboard('Client Questionnaire', buildQuestionnaireText(questions))
-                    }
-                  />
-                </Suspense>
-              )}
-
-              {activeTab === 'readiness' && (
-                <Suspense fallback={<div className="p-4 text-xs text-slate-500">Loading readiness & audit...</div>}>
-                  <ScopeShieldReadinessTab
-                    readiness={analysis.readiness}
-                    scopeShield={scopeShield}
-                    auditLog={analysis.verification_audit}
-                    riskIndicators={analysis.risk_indicators}
-                    onChangeScopeShield={setScopeShield}
-                    onRecomputeWithThresholds={(t) => runAnalyze(analysis.ingested.raw_text, t)}
-                  />
-                </Suspense>
-              )}
-            </>
-          )}
-        </section>
-      </main>
-        </>
-      )}
-
+      {/* Lazy-Loaded Modals */}
       <Suspense fallback={null}>
         <AboutModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
+        <SavedRequestsModal
+          open={savedOpen}
+          onClose={() => setSavedOpen(false)}
+          items={savedItems}
+          canSaveCurrent={Boolean(analysis)}
+          onSaveCurrent={handleSaveCurrent}
+          onLoadItem={handleLoadSnapshot}
+          onDeleteItem={handleDeleteSaved}
+        />
+        <HistoryModal
+          open={historyOpen}
+          onClose={() => setHistoryOpen(false)}
+          items={historyItems}
+          onLoadItem={handleLoadSnapshot}
+          onClearHistory={() => setHistoryItems([])}
+        />
+        <SettingsModal
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          darkMode={darkMode}
+          onToggleDark={() => setDarkMode((d) => !d)}
+          preferLlm={preferLlm}
+          onChangePreferLlm={setPreferLlm}
+          persistLocal={persistLocal}
+          onChangePersistLocal={setPersistLocal}
+          thresholds={thresholds}
+          onApplyThresholds={(t) => {
+            setThresholds(t);
+            if (analysis) runAnalyze(analysis.ingested.raw_text, t);
+            else showToast('Updated Readiness Score band thresholds.');
+          }}
+          onOpenAbout={() => setAboutOpen(true)}
+        />
       </Suspense>
     </div>
   );
