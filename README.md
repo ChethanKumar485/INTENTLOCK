@@ -106,6 +106,6 @@ Open `http://localhost:5173`.
 
 ## Team Asterisk
 
-- **Amuna Raj** — Product and Requirements Engineering
 - **Chinmayi D A** — NLP and Backend Engineering
 - **Chethan P** — Frontend and UX Engineering
+- **Amuna Raj** — Product and Requirements Engineering
