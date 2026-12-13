@@ -194,6 +194,11 @@ async def clarify(payload: ClarifyRequest) -> AnalysisResponse:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
+@app.get("/api/readiness", include_in_schema=False)
+def _noop_readiness_info() -> Dict[str, str]:
+    return {"status": "use POST /api/readiness"}
+
+
 @app.post("/api/readiness", response_model=ReadinessAssessment)
 async def readiness(payload: ReadinessRequest) -> ReadinessAssessment:
     """Compute Scope Readiness Score from aggregate counts and optional threshold overrides."""
@@ -208,3 +213,22 @@ async def readiness(payload: ReadinessRequest) -> ReadinessAssessment:
         blocking_questions_count=payload.blocking_questions_count,
         thresholds=payload.thresholds,
     )
+
+
+@app.get("/api/benchmark")
+async def run_live_benchmark() -> Dict[str, Any]:
+    """Execute the 50-case synthetic labelled evaluation suite live and report measured metrics vs targets."""
+    from evaluation.synthetic_50_benchmark import evaluate_benchmark
+
+    measured = await evaluate_benchmark()
+    return {
+        "measured": measured,
+        "targets": {
+            "unsupported_confirmed_rate_pct": 0.0,
+            "ambiguity_recall_pct_min": 95.0,
+            "evidence_offset_accuracy_pct": 100.0,
+            "injection_guard_detection_rate_pct": 100.0,
+            "max_latency_ms_limit": 10000.0,
+        },
+        "note": "Measured live across 50 labelled synthetic cases (clearly labelled synthetic dataset, deterministic fallback mode).",
+    }

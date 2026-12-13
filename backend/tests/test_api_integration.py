@@ -169,3 +169,16 @@ def test_vercel_entrypoint_and_no_cache_headers():
     assert r.json()["service"] == "IntentLock"
     assert "no-store" in r.headers.get("cache-control", "")
 
+
+def test_live_benchmark_endpoint_reports_measured_metrics():
+    r = client.get("/api/benchmark")
+    assert r.status_code == 200
+    data = r.json()
+    measured = data["measured"]
+    assert measured["total_cases"] == 50
+    assert measured["unsupported_confirmed_items"] == 0
+    assert measured["evidence_offset_failures"] == 0
+    assert measured["ambiguity_recall_pct"] >= 95.0
+    assert measured["injection_guard_detection_rate_pct"] == 100.0
+    assert data["targets"]["unsupported_confirmed_rate_pct"] == 0.0
+

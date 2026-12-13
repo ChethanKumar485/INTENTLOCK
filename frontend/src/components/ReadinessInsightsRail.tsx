@@ -105,9 +105,40 @@ export const ReadinessInsightsRail: React.FC<ReadinessInsightsRailProps> = ({
           </div>
         </div>
         {analysis && (
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center mt-2">
-            {analysis.readiness.summary}
-          </p>
+          <div className="mt-2.5 space-y-2">
+            <div
+              className={`rounded-xl border px-3 py-2 text-[11px] flex items-center justify-between gap-2 ${
+                score >= 90 && blockingCount === 0 && conflictsLen === 0
+                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                  : score >= 70 && conflictsLen === 0
+                  ? 'border-cyan-500/35 bg-cyan-500/10 text-cyan-800 dark:text-cyan-200'
+                  : score >= 40
+                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                  : 'border-rose-500/35 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+              }`}
+            >
+              <div>
+                <div className="font-bold uppercase tracking-wide text-[10px]">
+                  {score >= 90 && blockingCount === 0 && conflictsLen === 0
+                    ? 'Safe to Estimate & Contract'
+                    : score >= 70 && conflictsLen === 0
+                    ? 'Pending Final Sign-Off'
+                    : score >= 40
+                    ? 'Quote With Scope Shield Only'
+                    : 'Do Not Quote Yet'}
+                </div>
+                <div className="opacity-85 mt-0.5">
+                  {unclearLen + missingLen} silent assumptions blocked
+                </div>
+              </div>
+              <span className="font-mono font-bold text-xs shrink-0">
+                {confirmedLen} locked
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
+              {analysis.readiness.summary}
+            </p>
+          </div>
         )}
       </div>
 

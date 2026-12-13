@@ -1,6 +1,25 @@
 import React from 'react';
-import { Copy, MessageSquareText, RefreshCw, Send } from 'lucide-react';
+import { Copy, Eraser, MessageSquareText, RefreshCw, Send, Sparkles } from 'lucide-react';
 import { ClarificationQuestion, EmailSourceContext, QuestionPriority } from '../types';
+
+const DEMO_ANSWERS_BY_SLOT: Record<string, string> = {
+  timeline: 'Target launch by June 15, 2026 (6 weeks from kickoff).',
+  budget: 'Fixed budget range is $3,500 USD.',
+  functional_requirements: 'Core pages: Home, Menu/Services, About, Gallery, and Contact inquiry form.',
+  deliverables: 'Responsive web app plus staging preview and source handover.',
+  content_ownership: 'Client will supply all brand copy, logo files, and high-res photos before UI freeze.',
+  design_expectations: 'Clean editorial layout with warm typography and mobile-first navigation.',
+  target_audience: 'Local retail customers browsing on iOS/Android mobile browsers.',
+  integrations: 'Email inquiry notifications + Google Maps embed; no online payments in Phase 1.',
+  hosting: 'Deploy on client Vercel account with custom domain DNS.',
+  security: 'HTTPS enforced, basic contact form rate-limiting, no customer PII stored.',
+  accessibility: 'Meet WCAG 2.1 AA color contrast and keyboard focus standards.',
+  maintenance: 'Includes 14-day post-launch bugfix warranty; ongoing updates billed separately.',
+  revision_limits: 'Up to 2 structured design revision rounds prior to build sign-off.',
+  acceptance_criteria: 'Client signs off on staging site across desktop Chrome and mobile Safari.',
+  definition_of_done: 'Production URL live, mobile tested, and repository/credentials transferred.',
+  project_objective: 'Attract local customers and capture pre-order/booking inquiries online.',
+};
 
 interface Props {
   questions: ClarificationQuestion[];
@@ -48,6 +67,37 @@ export const QuestionnaireTab: React.FC<Props> = ({
 
   const answeredCount = questions.filter((q) => q.answer && q.answer.trim().length > 0).length;
 
+  const fillDemoClientReplies = () => {
+    onChangeQuestions(
+      questions.map((q) => {
+        if (q.answer && q.answer.trim().length > 0) return q;
+        const slot = (q.linked_slot || '').toLowerCase();
+        const qText = q.question.toLowerCase();
+        let reply = DEMO_ANSWERS_BY_SLOT[slot];
+        if (!reply) {
+          if (qText.includes('date') || qText.includes('quick') || qText.includes('launch') || qText.includes('timeline')) {
+            reply = DEMO_ANSWERS_BY_SLOT.timeline;
+          } else if (qText.includes('budget') || qText.includes('cost') || qText.includes('price')) {
+            reply = DEMO_ANSWERS_BY_SLOT.budget;
+          } else if (qText.includes('style') || qText.includes('modern') || qText.includes('design')) {
+            reply = DEMO_ANSWERS_BY_SLOT.design_expectations;
+          } else if (qText.includes('copy') || qText.includes('photo') || qText.includes('content')) {
+            reply = DEMO_ANSWERS_BY_SLOT.content_ownership;
+          } else if (qText.includes('page') || qText.includes('feature') || qText.includes('order')) {
+            reply = DEMO_ANSWERS_BY_SLOT.functional_requirements;
+          } else {
+            reply = 'Confirmed for Phase 1 scope — client approved during clarification review.';
+          }
+        }
+        return { ...q, answer: reply };
+      })
+    );
+  };
+
+  const clearAllReplies = () => {
+    onChangeQuestions(questions.map((q) => ({ ...q, answer: '' })));
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -61,6 +111,27 @@ export const QuestionnaireTab: React.FC<Props> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={questions.length === 0}
+            onClick={fillDemoClientReplies}
+            title="Populate sample editable client replies for live demo testing"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-indigo-300 dark:border-indigo-500/40 bg-indigo-50/70 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 disabled:opacity-40 transition"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            Simulate Client Reply
+          </button>
+          {answeredCount > 0 && (
+            <button
+              type="button"
+              onClick={clearAllReplies}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+              title="Clear recorded replies"
+            >
+              <Eraser className="w-3.5 h-3.5" />
+              Clear
+            </button>
+          )}
           {onOpenSendModal && (
             <button
               type="button"
