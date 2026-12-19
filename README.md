@@ -29,8 +29,7 @@ BriefReady is a privacy-first, integration-free web application built for indepe
 ## Project Structure
 
 ```text
-tryhack/
-├── Team_Asterisk.pptx              # Primary source of truth presentation (unmodified)
+tryhack/             
 ├── backend/
 │   ├── requirements.txt
 │   ├── app/
