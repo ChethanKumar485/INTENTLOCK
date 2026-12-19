@@ -8,7 +8,13 @@
 
 Command: `python -m pytest backend/tests -v`
 
-- **Total Tests**: 22 passed, 0 failed (execution time: `21.65s`)
+- **Total Tests**: **37 passed, 0 failed** (execution time: `40.06s`, latest run verified cleanly across all modules)
+- **Stage 4 Verification Gate Audit**: `git diff -- backend/app/pipeline/verification_gate.py` -> empty (`0` lines modified)
+- **Additional Test Modules Verified**:
+  - `test_hosted_llm_and_matching.py` (3 tests): Hosted open-weights LLM structured JSON extraction, secret redaction, timeout fallback, embedding similarity + hybrid signal matcher + cross-tenant isolation.
+  - `test_webhooks_and_reconciliation.py` (3 tests): Gmail Pub/Sub auth/dedup/history sync & `404` recovery, Microsoft Graph `validationToken` + constant-time `clientState` + dead-letter retry, clarification evidence reconciliation via untouched Stage 4 gate + contradiction preservation.
+  - `test_portal_and_versioning.py` (2 tests): Portal OTP gate, clause approvals, `409 Conflict` blocking gate, immutable SHA-256 baseline lock, diff ledger, SCR transitions, and 22-step full acceptance flow.
+  - `test_predictive_intelligence.py` (4 tests): IntentGraph 3-color DFS cycle detection, ConflictDNA INR (`₹`/lakh)/USD/duration/date normalization + `.docx`/scanned PDF/executable malware/injection guards, IntentTwin PERT/CPM scheduling + missing `hourly_rate` honesty + excluded-prerequisite conflict check, and the complete **18-step Indian E-Commerce E2E Acceptance Scenario** (`₹50,000`, `30 days`, portal sign-off lock -> IntentTwin SCR isolation -> ProofChain zero-denominator `Not Applicable` -> `'Not Executed'` guard -> `409 Conflict` acceptance block -> test execution + evidence -> Client Acceptance).
 - **Coverage Areas**:
   - `test_pipeline_unit.py` (7 tests):
     - Stage 1 sentence segmentation, exact character offsets, Unicode preservation
@@ -58,7 +64,7 @@ Command: `python backend/evaluation/synthetic_50_benchmark.py`
 
 ## 3. Frontend Production Build Verification
 
-Command: `cd frontend && npm run build` (`tsc -b && vite build`)
+Command: `npm --prefix frontend run build` (`tsc -b && vite build`)
 
 - TypeScript type-checking (`tsc -b`): **0 errors**
-- Vite bundle (`vite build`): **1585 modules transformed**, built cleanly into `frontend/dist/`.
+- Vite bundle (`vite build`): **1604 modules transformed** (`built in 15.59s`), generating code-split chunks in `frontend/dist/` including `IntelligenceCenterView-D7NIHA_D.js` (`68.72 kB`, `gzip: 15.65 kB`).

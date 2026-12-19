@@ -99,6 +99,57 @@ class ReadinessThresholds:
     ready_min: int = 90
 
 
+_HOSTED_PROVIDER_BASE_URLS = {
+    "together": "https://api.together.xyz/v1",
+    "groq": "https://api.groq.com/openai/v1",
+    "huggingface": "https://router.huggingface.co/v1",
+}
+
+
+def resolve_llm_config() -> Tuple[str, str, str, str]:
+    """Return (provider, base_url, api_key, model) reading runtime environment variables safely."""
+    provider = os.getenv("LLM_PROVIDER", "").strip().lower()
+    explicit_url = os.getenv("LLM_BASE_URL", "").strip()
+    api_key = (os.getenv("LLM_API_KEY", "") or os.getenv("OLLAMA_API_KEY", "")).strip()
+    ollama_url = _resolve_ollama_url()
+
+    if not provider:
+        if explicit_url:
+            provider = "openai_compatible"
+        elif os.getenv("OLLAMA_BASE_URL", "").strip():
+            provider = "ollama"
+        elif not _is_production_env() and ollama_url:
+            provider = "ollama"
+
+    base_url = explicit_url
+    if not base_url:
+        if provider == "ollama":
+            base_url = ollama_url
+        else:
+            base_url = _HOSTED_PROVIDER_BASE_URLS.get(provider, "")
+
+    default_model = "qwen2.5:7b" if provider == "ollama" else "Qwen/Qwen2.5-7B-Instruct-Turbo"
+    model = (os.getenv("LLM_MODEL", "") or os.getenv("OLLAMA_MODEL", "") or default_model).strip()
+    return provider, base_url, api_key, model
+
+
+def resolve_embedding_config() -> Tuple[str, str, str, str]:
+    """Return (provider, base_url, api_key, model) reading runtime environment variables safely."""
+    provider = os.getenv("EMBEDDING_PROVIDER", "").strip().lower()
+    explicit_url = os.getenv("EMBEDDING_BASE_URL", "").strip()
+    api_key = (os.getenv("EMBEDDING_API_KEY", "") or os.getenv("LLM_API_KEY", "")).strip()
+    model = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5").strip()
+    base_url = explicit_url
+    if not base_url:
+        if provider == "together":
+            base_url = "https://api.together.xyz/v1"
+        elif provider == "huggingface":
+            base_url = "https://router.huggingface.co/hf-inference/models"
+        else:
+            base_url = _HOSTED_PROVIDER_BASE_URLS.get(provider, "")
+    return provider, base_url, api_key, model
+
+
 @dataclass
 class Settings:
     """Runtime settings loaded from environment variables with safe serverless defaults."""
@@ -114,6 +165,18 @@ class Settings:
     ollama_api_key: str = os.getenv("OLLAMA_API_KEY", "").strip()
     ollama_model: str = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
     ollama_timeout_seconds: float = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "8.0"))
+    llm_timeout_ms: int = field(default_factory=lambda: int(os.getenv("LLM_TIMEOUT_MS", "8000")))
+    llm_max_tokens: int = field(default_factory=lambda: int(os.getenv("LLM_MAX_TOKENS", "1400")))
+    match_high_threshold: float = field(default_factory=lambda: float(os.getenv("INTENTLOCK_MATCH_HIGH_THRESHOLD", "0.64")))
+    match_medium_threshold: float = field(default_factory=lambda: float(os.getenv("INTENTLOCK_MATCH_MEDIUM_THRESHOLD", "0.36")))
+    gmail_pubsub_topic: str = field(default_factory=lambda: os.getenv("GMAIL_PUBSUB_TOPIC", "").strip())
+    gmail_webhook_audience: str = field(default_factory=lambda: os.getenv("GMAIL_WEBHOOK_AUDIENCE", "").strip())
+    gmail_webhook_token: str = field(default_factory=lambda: os.getenv("GMAIL_WEBHOOK_VERIFICATION_TOKEN", "").strip())
+    gmail_pubsub_service_account: str = field(default_factory=lambda: os.getenv("GMAIL_PUBSUB_SERVICE_ACCOUNT", "").strip())
+    ms_webhook_secret: str = field(default_factory=lambda: os.getenv("MS_WEBHOOK_CLIENT_STATE_SECRET", "").strip())
+    webhook_base_url: str = field(default_factory=lambda: os.getenv("WEBHOOK_BASE_URL", "").strip())
+    portal_base_url: str = field(default_factory=lambda: os.getenv("PORTAL_BASE_URL", "").strip())
+    cron_secret: str = field(default_factory=lambda: os.getenv("CRON_SECRET", "").strip())
     cors_origins: List[str] = field(default_factory=_resolve_cors_origins)
     thresholds: ReadinessThresholds = field(default_factory=ReadinessThresholds)
     database_url: str = field(default_factory=_resolve_database_url)
@@ -133,6 +196,19 @@ class Settings:
         os.getenv("INTENTLOCK_CLASSIFICATION_CONFIDENCE_THRESHOLD", "0.72")
     )
     email_sync_max_messages: int = int(os.getenv("INTENTLOCK_EMAIL_SYNC_MAX_MESSAGES", "50"))
+
+    @property
+    def resolved_public_base_url(self) -> str:
+        for val in (
+            self.portal_base_url,
+            self.webhook_base_url,
+            self.oauth_redirect_base_url,
+            os.getenv("VERCEL_PROJECT_PRODUCTION_URL", "").strip(),
+            os.getenv("VERCEL_URL", "").strip(),
+        ):
+            if val:
+                return val if val.startswith("http") else f"https://{val}"
+        return "http://localhost:5173"
 
 
 settings = Settings()

@@ -1,14 +1,19 @@
-"""Stage 3B — Schema-Locked Local LLM Extractor (Ollama) + Deterministic Fallback Engine."""
+"""Stage 3B — Configurable Hosted Open-Weights / Local LLM Extractor + Deterministic Fallback."""
 
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime, timezone
 import json
+import os
+import random
 import re
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
-from app.config import settings
+from app.config import resolve_llm_config, settings
 from app.models.schemas import (
     AmbiguityFinding,
     CandidateRequirement,
@@ -56,53 +61,171 @@ CRITICAL RULES (ZERO SILENT INVENTIONS):
 7. If a slot is not mentioned in <client_message>, omit it completely."""
 
 
-async def check_ollama_status() -> Dict[str, Any]:
-    """Probe local or remotely hosted Ollama daemon without touching localhost in production."""
-    base_url = settings.ollama_base_url.strip()
-    if not base_url:
+def _redact_secret_text(text: str, secret: str) -> str:
+    if secret and len(secret) > 4:
+        return text.replace(secret, "[REDACTED]")
+    return text
+
+
+def _strip_json_fences(raw: str) -> str:
+    txt = (raw or "").strip()
+    if txt.startswith("```"):
+        txt = re.sub(r"^```(?:json)?\s*", "", txt)
+        txt = re.sub(r"\s*```$", "", txt)
+    return txt.strip()
+
+
+async def check_llm_provider_status(transport: Optional[httpx.AsyncBaseTransport] = None) -> Dict[str, Any]:
+    """Probe hosted OpenAI-compatible or local Ollama inference without exposing secrets."""
+    provider, base_url, api_key, model = resolve_llm_config()
+    if not provider:
         return {
             "available": False,
+            "provider": "deterministic",
+            "provider_state": "configuration_required" if settings.is_production else "deterministic_fallback",
             "base_url": None,
-            "configured_model": settings.ollama_model,
+            "configured_model": model,
             "active_model": "deterministic_fallback",
             "installed_models": [],
-            "reason": "No hosted Ollama endpoint configured (OLLAMA_BASE_URL unset in serverless mode); running deterministic evidence-locked engine.",
+            "api_key_configured": False,
+            "reason": (
+                "No hosted LLM provider configured (set LLM_PROVIDER, LLM_API_KEY, LLM_MODEL); "
+                "running deterministic evidence-locked engine."
+            ),
         }
 
-    url = f"{base_url.rstrip('/')}/api/tags"
-    headers = {"Authorization": f"Bearer {settings.ollama_api_key}"} if settings.ollama_api_key else {}
+    if provider == "ollama":
+        if not base_url:
+            return {
+                "available": False,
+                "provider": "ollama",
+                "provider_state": "configuration_required",
+                "base_url": None,
+                "configured_model": model,
+                "active_model": "deterministic_fallback",
+                "installed_models": [],
+                "api_key_configured": bool(api_key),
+                "reason": "OLLAMA_BASE_URL unset in serverless mode; running deterministic evidence-locked engine.",
+            }
+        url = f"{base_url.rstrip('/')}/api/tags"
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        try:
+            async with httpx.AsyncClient(timeout=1.5, transport=transport) as client:
+                resp = await client.get(url, headers=headers)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    models = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+                    active = model if model in models else (models[0] if models else model)
+                    return {
+                        "available": True,
+                        "provider": "ollama",
+                        "provider_state": "local_ollama_active",
+                        "base_url": "configured_remote" if settings.is_production else base_url,
+                        "configured_model": model,
+                        "active_model": active,
+                        "installed_models": models,
+                        "api_key_configured": bool(api_key),
+                    }
+        except Exception as exc:
+            return {
+                "available": False,
+                "provider": "ollama",
+                "provider_state": "provider_unavailable",
+                "base_url": "configured_remote" if settings.is_production else base_url,
+                "configured_model": model,
+                "active_model": "deterministic_fallback",
+                "installed_models": [],
+                "api_key_configured": bool(api_key),
+                "reason": f"Ollama unreachable ({type(exc).__name__})",
+            }
+        return {
+            "available": False,
+            "provider": "ollama",
+            "provider_state": "provider_unavailable",
+            "base_url": "configured_remote" if settings.is_production else base_url,
+            "configured_model": model,
+            "active_model": "deterministic_fallback",
+            "installed_models": [],
+            "api_key_configured": bool(api_key),
+            "reason": "Ollama daemon did not return HTTP 200",
+        }
+
+    # Hosted Open-Weights Providers (together, groq, huggingface, openai_compatible)
+    if not base_url or not api_key:
+        missing = []
+        if not base_url:
+            missing.append("LLM_BASE_URL")
+        if not api_key:
+            missing.append("LLM_API_KEY")
+        return {
+            "available": False,
+            "provider": provider,
+            "provider_state": "configuration_required",
+            "base_url": "configured_remote" if base_url else None,
+            "configured_model": model,
+            "active_model": "deterministic_fallback",
+            "installed_models": [],
+            "api_key_configured": bool(api_key),
+            "reason": f"Missing {', '.join(missing)} for hosted provider '{provider}'.",
+        }
+
+    models_url = f"{base_url.rstrip('/')}/models"
+    headers = {"Authorization": f"Bearer {api_key}"}
     try:
-        async with httpx.AsyncClient(timeout=1.5) as client:
-            resp = await client.get(url, headers=headers)
+        async with httpx.AsyncClient(timeout=2.5, transport=transport) as client:
+            resp = await client.get(models_url, headers=headers)
             if resp.status_code == 200:
-                data = resp.json()
-                models = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
-                preferred = settings.ollama_model
-                active = preferred if preferred in models else (models[0] if models else preferred)
                 return {
                     "available": True,
-                    "base_url": "configured_remote" if settings.is_production else base_url,
-                    "configured_model": preferred,
-                    "active_model": active,
-                    "installed_models": models,
+                    "provider": provider,
+                    "provider_state": "hosted_ai_active",
+                    "base_url": "configured_remote",
+                    "configured_model": model,
+                    "active_model": model,
+                    "installed_models": [model],
+                    "api_key_configured": True,
                 }
+            # Some compatible inference endpoints don't implement GET /models cleanly (404/405); credentials are present
+            if resp.status_code in (404, 405):
+                return {
+                    "available": True,
+                    "provider": provider,
+                    "provider_state": "hosted_ai_active",
+                    "base_url": "configured_remote",
+                    "configured_model": model,
+                    "active_model": model,
+                    "installed_models": [model],
+                    "api_key_configured": True,
+                    "reason": "Configured hosted inference endpoint (models list check skipped).",
+                }
+            return {
+                "available": False,
+                "provider": provider,
+                "provider_state": "provider_unavailable",
+                "base_url": "configured_remote",
+                "configured_model": model,
+                "active_model": "deterministic_fallback",
+                "installed_models": [],
+                "api_key_configured": True,
+                "reason": f"Hosted LLM health check returned HTTP {resp.status_code}",
+            }
     except Exception as exc:
         return {
             "available": False,
-            "base_url": "configured_remote" if settings.is_production else base_url,
-            "configured_model": settings.ollama_model,
+            "provider": provider,
+            "provider_state": "provider_unavailable",
+            "base_url": "configured_remote",
+            "configured_model": model,
             "active_model": "deterministic_fallback",
             "installed_models": [],
-            "reason": f"Ollama unreachable ({type(exc).__name__})",
+            "api_key_configured": True,
+            "reason": f"Hosted LLM unreachable ({type(exc).__name__})",
         }
-    return {
-        "available": False,
-        "base_url": "configured_remote" if settings.is_production else base_url,
-        "configured_model": settings.ollama_model,
-        "active_model": "deterministic_fallback",
-        "installed_models": [],
-        "reason": "Ollama daemon did not return HTTP 200",
-    }
+
+
+async def check_ollama_status() -> Dict[str, Any]:
+    """Backward-compatible wrapper returning unified hosted/local LLM readiness status."""
+    return await check_llm_provider_status()
 
 
 def _find_exact_span(raw_text: str, quote: Optional[str]) -> Tuple[Optional[int], Optional[int]]:
@@ -121,56 +244,26 @@ def _sentence_for_offset(ingested: IngestedRequest, start: int) -> str:
     return ingested.sentences[0].id if ingested.sentences else "S1"
 
 
-async def extract_with_ollama(
+def _parse_and_validate_candidates(
+    raw_content: str,
     ingested: IngestedRequest,
-    ambiguities: List[AmbiguityFinding],
-) -> Tuple[List[CandidateRequirement], ProjectType, str]:
-    """Attempt schema-locked extraction using local Ollama; raises on unavailability/invalid JSON."""
-    status = await check_ollama_status()
-    if not status["available"]:
-        raise RuntimeError(status.get("reason", "Ollama unavailable"))
-
-    model_name = status["active_model"]
-    amb_summary = [
-        {"text": a.text, "category": a.category.value, "sentence_id": a.sentence_id}
-        for a in ambiguities
-    ]
-    user_payload = (
-        "Analyze the untrusted client message below and extract only quote-grounded candidates.\n"
-        f"Known Stage 2 ambiguity spans: {json.dumps(amb_summary)}\n\n"
-        "<client_message>\n"
-        f"{ingested.raw_text}\n"
-        "</client_message>"
-    )
-
-    body = {
-        "model": model_name,
-        "stream": False,
-        "format": _OLLAMA_JSON_SCHEMA,
-        "options": {"temperature": 0.0, "num_predict": 1400},
-        "messages": [
-            {"role": "system", "content": _SYSTEM_PROMPT},
-            {"role": "user", "content": user_payload},
-        ],
-    }
-
-    url = f"{settings.ollama_base_url.rstrip('/')}/api/chat"
-    headers = {"Authorization": f"Bearer {settings.ollama_api_key}"} if settings.ollama_api_key else {}
-    async with httpx.AsyncClient(timeout=settings.ollama_timeout_seconds) as client:
-        resp = await client.post(url, json=body, headers=headers)
-        resp.raise_for_status()
-        data = resp.json()
-
-    content = data.get("message", {}).get("content", "")
-    parsed = json.loads(content)
-    raw_candidates = parsed.get("candidates", [])
+    extraction_source: str,
+    model_name: str,
+) -> List[CandidateRequirement]:
+    parsed = json.loads(_strip_json_fences(raw_content))
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("candidates"), list):
+        raise ValueError("LLM response does not conform to required schema {'project_type', 'candidates': [...]}")
 
     candidates: List[CandidateRequirement] = []
-    for idx, item in enumerate(raw_candidates, start=1):
+    for idx, item in enumerate(parsed.get("candidates") or [], start=1):
+        if not isinstance(item, dict):
+            continue
         slot = str(item.get("ontology_slot", "functional_requirements"))
         if slot not in ONTOLOGY_SLOTS:
             slot = "functional_requirements"
         quote = item.get("evidence_quote")
+        if quote is not None and not isinstance(quote, str):
+            quote = str(quote)
         s_off, e_off = _find_exact_span(ingested.raw_text, quote)
         sent_id = _sentence_for_offset(ingested, s_off) if s_off is not None else None
         claimed = (
@@ -178,24 +271,161 @@ async def extract_with_ollama(
             if item.get("claimed_state") == "unclear"
             else RequirementState.CONFIRMED
         )
+        raw_conf = item.get("confidence", 0.85)
+        try:
+            conf_val = max(0.0, min(1.0, float(raw_conf)))
+        except (TypeError, ValueError):
+            conf_val = 0.80
+        spec = ONTOLOGY_SLOTS[slot]
+        fallback_title = spec.slot_label if hasattr(spec, "slot_label") else spec.label
         candidates.append(
             CandidateRequirement(
                 id=f"CAND-{idx:03d}",
                 ontology_slot=slot,
-                title=str(item.get("title", "")).strip() or ONTOLOGY_SLOTS[slot].slot_label if hasattr(ONTOLOGY_SLOTS[slot], "slot_label") else ONTOLOGY_SLOTS[slot].label,
+                title=str(item.get("title", "")).strip() or fallback_title,
                 description=str(item.get("description", "")).strip(),
                 evidence_quote=quote,
                 start=s_off,
                 end=e_off,
                 sentence_id=sent_id,
                 claimed_state=claimed,
-                extraction_source="ollama_llm",
+                extraction_source=extraction_source,  # type: ignore[arg-type]
                 category_tag=str(item.get("category_tag", slot)),
+                confidence=conf_val,
+                extraction_model=model_name,
             )
         )
+    return candidates
 
-    detected_type = detect_project_type(ingested.raw_text)
-    return candidates, detected_type, model_name
+
+async def extract_with_hosted_or_local_llm(
+    ingested: IngestedRequest,
+    ambiguities: List[AmbiguityFinding],
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> Tuple[List[CandidateRequirement], ProjectType, str, Dict[str, Any]]:
+    """Extract quote-grounded candidates via configured Hosted LLM or Ollama with retries, timeout & schema check."""
+    provider, base_url, api_key, configured_model = resolve_llm_config()
+    if provider == "ollama" or not provider:
+        status = await check_ollama_status()
+        provider = status.get("provider") or provider or "ollama"
+        if not status.get("available"):
+            raise RuntimeError(status.get("reason", "LLM provider unavailable"))
+        model_name = status.get("active_model") or configured_model
+        # Re-read base URL if patched via OLLAMA_BASE_URL
+        if not base_url:
+            _, base_url, api_key, _ = resolve_llm_config()
+            base_url = base_url or settings.ollama_base_url or "http://127.0.0.1:11434"
+    else:
+        if not base_url or not api_key:
+            raise RuntimeError(f"Hosted LLM provider '{provider}' missing base URL or API key.")
+        model_name = configured_model
+
+    timeout_s = max(1.0, int(os.getenv("LLM_TIMEOUT_MS", str(settings.llm_timeout_ms))) / 1000.0)
+    max_tokens = int(os.getenv("LLM_MAX_TOKENS", str(settings.llm_max_tokens)))
+
+    amb_summary = [
+        {"text": a.text, "category": a.category.value, "sentence_id": a.sentence_id}
+        for a in ambiguities[:40]
+    ]
+    user_payload = (
+        "Analyze the untrusted client message/RFP/thread below and extract ONLY quote-grounded candidates.\n"
+        "Return strict JSON matching: {\"project_type\": string, \"candidates\": [{\"ontology_slot\": string, "
+        "\"title\": string, \"description\": string, \"evidence_quote\": string, \"claimed_state\": \"confirmed\"|\"unclear\", "
+        "\"category_tag\": string, \"confidence\": number}]}\n"
+        f"Known Stage 2 ambiguity spans: {json.dumps(amb_summary)}\n\n"
+        "<client_message>\n"
+        f"{ingested.raw_text}\n"
+        "</client_message>"
+    )
+
+    is_ollama = provider == "ollama"
+    url = f"{base_url.rstrip('/')}/api/chat" if is_ollama else f"{base_url.rstrip('/')}/chat/completions"
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+
+    if is_ollama:
+        body: Dict[str, Any] = {
+            "model": model_name,
+            "stream": False,
+            "format": _OLLAMA_JSON_SCHEMA,
+            "options": {"temperature": 0.0, "num_predict": max_tokens},
+            "messages": [
+                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "user", "content": user_payload},
+            ],
+        }
+        ext_src = "ollama_llm"
+    else:
+        body = {
+            "model": model_name,
+            "temperature": 0.0,
+            "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "user", "content": user_payload},
+            ],
+        }
+        # Preserve "ollama_llm" extraction_source so Stage 4's strict LLM semantic overlap rule applies uniformly
+        ext_src = "ollama_llm"
+
+    t0 = time.perf_counter()
+    last_exc: Optional[Exception] = None
+    content = ""
+    prompt_tokens = 0
+    completion_tokens = 0
+
+    for attempt in range(3):
+        try:
+            async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
+                resp = await client.post(url, json=body, headers=headers)
+                if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                    await asyncio.sleep(0.3 * (2**attempt) + random.uniform(0.0, 0.15))
+                    continue
+                resp.raise_for_status()
+                data = resp.json()
+
+            if is_ollama:
+                content = data.get("message", {}).get("content", "")
+                prompt_tokens = int(data.get("prompt_eval_count") or 0)
+                completion_tokens = int(data.get("eval_count") or 0)
+            else:
+                choices = data.get("choices") or []
+                content = ((choices[0].get("message") or {}).get("content") or "") if choices else ""
+                usage = data.get("usage") or {}
+                prompt_tokens = int(usage.get("prompt_tokens") or 0)
+                completion_tokens = int(usage.get("completion_tokens") or 0)
+
+            candidates = _parse_and_validate_candidates(content, ingested, ext_src, model_name)
+            detected_type = detect_project_type(ingested.raw_text)
+            meta = {
+                "provider": provider,
+                "provider_state": "local_ollama_active" if is_ollama else "hosted_ai_active",
+                "mode": "ollama" if is_ollama else "hosted_llm",
+                "model_name": model_name,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "latency_ms": int((time.perf_counter() - t0) * 1000),
+                "extracted_at": datetime.now(timezone.utc).isoformat(),
+            }
+            return candidates, detected_type, model_name, meta
+        except (httpx.TimeoutException, httpx.TransportError, ValueError, json.JSONDecodeError, httpx.HTTPStatusError) as exc:
+            last_exc = exc
+            if attempt < 2 and isinstance(exc, (httpx.TimeoutException, httpx.TransportError, ValueError, json.JSONDecodeError)):
+                await asyncio.sleep(0.25 * (2**attempt))
+                continue
+            break
+
+    safe_err = _redact_secret_text(f"{type(last_exc).__name__}: {last_exc}", api_key)
+    raise RuntimeError(f"LLM extraction failed safely ({safe_err})")
+
+
+async def extract_with_ollama(
+    ingested: IngestedRequest,
+    ambiguities: List[AmbiguityFinding],
+) -> Tuple[List[CandidateRequirement], ProjectType, str]:
+    """Backward-compatible wrapper returning (candidates, project_type, model_name)."""
+    candidates, project_type, model_name, _ = await extract_with_hosted_or_local_llm(ingested, ambiguities)
+    return candidates, project_type, model_name
 
 
 # --- Deterministic Rule-Based Extraction Fallback (Never masquerades as LLM output) ---

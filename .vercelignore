@@ -9,6 +9,8 @@ frontend/.vite
 backend/tests
 docs
 scripts
+/data
+/Team_Asterisk_Round_1_Submission
 *.pptx
 *.pdf
 .env

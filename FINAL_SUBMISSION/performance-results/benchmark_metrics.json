@@ -1,0 +1,96 @@
+{
+  "environment": "Local Windows Python 3.10 + SQLite + FastAPI TestClient (Deterministic Fallback Active)",
+  "startup_ms": 1570.38,
+  "benchmarks": [
+    {
+      "operation": "GET /api/health",
+      "samples": 15,
+      "avg_ms": 11.53,
+      "p50_ms": 11.61,
+      "p95_ms": 14.15,
+      "max_ms": 14.15,
+      "error_rate_pct": 0.0
+    },
+    {
+      "operation": "POST /api/analyze (Bakery short request)",
+      "samples": 15,
+      "avg_ms": 48.11,
+      "p50_ms": 45.14,
+      "p95_ms": 88.9,
+      "max_ms": 88.9,
+      "error_rate_pct": 0.0
+    },
+    {
+      "operation": "POST /api/analyze (Multi-feature E-Commerce RFP)",
+      "samples": 15,
+      "avg_ms": 46.17,
+      "p50_ms": 45.61,
+      "p95_ms": 52.68,
+      "max_ms": 52.68,
+      "error_rate_pct": 0.0
+    },
+    {
+      "operation": "GET /api/intelligence/projects/{id}/overview",
+      "samples": 15,
+      "avg_ms": 62.37,
+      "p50_ms": 61.9,
+      "p95_ms": 76.41,
+      "max_ms": 76.41,
+      "error_rate_pct": 0.0
+    },
+    {
+      "operation": "POST /api/intelligence/projects/{id}/graph/analyze",
+      "samples": 15,
+      "avg_ms": 73.34,
+      "p50_ms": 72.57,
+      "p95_ms": 92.14,
+      "max_ms": 92.14,
+      "error_rate_pct": 0.0
+    },
+    {
+      "operation": "POST /api/intelligence/projects/{id}/conflicts/analyze",
+      "samples": 15,
+      "avg_ms": 94.03,
+      "p50_ms": 88.29,
+      "p95_ms": 146.61,
+      "max_ms": 146.61,
+      "error_rate_pct": 0.0
+    },
+    {
+      "operation": "POST /api/intelligence/projects/{id}/risk/assess",
+      "samples": 15,
+      "avg_ms": 94.46,
+      "p50_ms": 94.78,
+      "p95_ms": 109.93,
+      "max_ms": 109.93,
+      "error_rate_pct": 0.0
+    },
+    {
+      "operation": "POST /api/intelligence/projects/{id}/twin/scenarios (PERT+CPM)",
+      "samples": 15,
+      "avg_ms": 107.26,
+      "p50_ms": 96.03,
+      "p95_ms": 229.76,
+      "max_ms": 229.76,
+      "error_rate_pct": 0.0
+    },
+    {
+      "operation": "POST /api/intelligence/projects/{id}/proofchain/generate",
+      "samples": 15,
+      "avg_ms": 62.22,
+      "p50_ms": 61.51,
+      "p95_ms": 72.62,
+      "max_ms": 72.62,
+      "error_rate_pct": 0.0
+    },
+    {
+      "operation": "GET /api/projects/{id}/diff (Version Comparison)",
+      "samples": 15,
+      "avg_ms": 32.13,
+      "p50_ms": 31.81,
+      "p95_ms": 38.75,
+      "max_ms": 38.75,
+      "error_rate_pct": 0.0
+    }
+  ]
+}

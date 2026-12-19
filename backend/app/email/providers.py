@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
-from app.email.http_client import EmailAuthExpiredError, request_with_backoff
+from app.email.http_client import EmailAPIError, EmailAuthExpiredError, request_with_backoff
 from app.email.security import sanitize_email_content
 
 
@@ -42,6 +42,8 @@ class FetchedEmail:
     is_automated_or_promo: bool = False
     promo_reason: str = ""
     thread_messages: List[ThreadMessageContext] = field(default_factory=list)
+    in_reply_to: str = ""
+    references_header: str = ""
 
 
 @dataclass
@@ -322,6 +324,8 @@ async def fetch_gmail_messages(
                     is_automated_or_promo=is_promo,
                     promo_reason=promo_reason,
                     thread_messages=thread_contexts,
+                    in_reply_to=(t_hdrs.get("in-reply-to") or "").strip(),
+                    references_header=(t_hdrs.get("references") or "").strip(),
                 )
             )
 
@@ -472,6 +476,8 @@ async def fetch_outlook_messages(
                     is_automated_or_promo=is_promo,
                     promo_reason=promo_reason,
                     thread_messages=convo_cache[convo_id],
+                    in_reply_to=str(item.get("inReplyTo") or "").strip(),
+                    references_header=str(item.get("references") or "").strip(),
                 )
             )
 
@@ -554,3 +560,310 @@ async def send_provider_email(
             }
 
         raise ValueError(f"Unsupported email provider for sending: {provider}")
+
+
+# ----------------------------------------------------------------------
+# Improvement 2: Gmail Watch + History API & Microsoft Graph Subscriptions
+# ----------------------------------------------------------------------
+async def register_gmail_watch(
+    *,
+    access_token: str,
+    refresh_fn: TokenRefreshFn,
+    topic_name: str,
+    label_ids: Optional[List[str]] = None,
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> Dict[str, Any]:
+    """Call Gmail users.watch to register push notifications to a Google Cloud Pub/Sub topic."""
+    if not topic_name.strip():
+        raise ValueError("GMAIL_PUBSUB_TOPIC must be configured before registering a Gmail watch.")
+    payload: Dict[str, Any] = {
+        "topicName": topic_name.strip(),
+        "labelIds": label_ids or ["INBOX"],
+    }
+    async with httpx.AsyncClient(timeout=20.0, transport=transport) as client:
+        resp, _ = await _authed_request(
+            client,
+            "POST",
+            "https://gmail.googleapis.com/gmail/v1/users/me/watch",
+            access_token,
+            refresh_fn,
+            json_body=payload,
+        )
+        data = resp.json()
+    exp_ms = int(data.get("expiration") or 0)
+    if exp_ms > 0:
+        expires_at = datetime.fromtimestamp(exp_ms / 1000.0, tz=timezone.utc).isoformat()
+    else:
+        from datetime import timedelta
+        expires_at = (datetime.now(timezone.utc) + timedelta(days=6)).isoformat()
+    return {
+        "history_id": str(data.get("historyId") or ""),
+        "expires_at": expires_at,
+        "topic_name": topic_name.strip(),
+    }
+
+
+async def fetch_gmail_history_messages(
+    *,
+    access_token: str,
+    refresh_fn: TokenRefreshFn,
+    start_history_id: str,
+    max_messages: int = 25,
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> Tuple[List[FetchedEmail], str, bool]:
+    """Retrieve new Gmail messages added since start_history_id via History API.
+
+    Returns (emails, latest_history_id, history_expired).
+    """
+    tok = access_token
+    msg_ids: List[str] = []
+    latest_history_id = start_history_id
+    page_token: Optional[str] = None
+
+    async with httpx.AsyncClient(timeout=20.0, transport=transport) as client:
+        while len(msg_ids) < max_messages:
+            params: Dict[str, Any] = {
+                "startHistoryId": start_history_id,
+                "historyTypes": "messageAdded",
+                "maxResults": 50,
+            }
+            if page_token:
+                params["pageToken"] = page_token
+            try:
+                resp, tok = await _authed_request(
+                    client,
+                    "GET",
+                    "https://gmail.googleapis.com/gmail/v1/users/me/history",
+                    tok,
+                    refresh_fn,
+                    params=params,
+                )
+            except EmailAPIError as exc:
+                if exc.status_code == 404:
+                    # Gmail historyId is older than retention window -> caller should run recovery sync
+                    return [], latest_history_id, True
+                raise
+            data = resp.json()
+            if data.get("historyId"):
+                latest_history_id = str(data["historyId"])
+            for h_rec in data.get("history") or []:
+                for added in h_rec.get("messagesAdded") or []:
+                    mid = (added.get("message") or {}).get("id")
+                    if mid and mid not in msg_ids:
+                        msg_ids.append(mid)
+            page_token = data.get("nextPageToken")
+            if not page_token:
+                break
+
+        if not msg_ids:
+            return [], latest_history_id, False
+
+        emails: List[FetchedEmail] = []
+        threads_cache: Dict[str, Dict[str, Any]] = {}
+        for mid in msg_ids[:max_messages]:
+            m_resp, tok = await _authed_request(
+                client,
+                "GET",
+                f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{mid}",
+                tok,
+                refresh_fn,
+                params={"format": "full"},
+            )
+            raw_msg = m_resp.json()
+            thread_id = raw_msg.get("threadId") or mid
+            if thread_id not in threads_cache:
+                t_resp, tok = await _authed_request(
+                    client,
+                    "GET",
+                    f"https://gmail.googleapis.com/gmail/v1/users/me/threads/{thread_id}",
+                    tok,
+                    refresh_fn,
+                    params={"format": "full"},
+                )
+                threads_cache[thread_id] = t_resp.json()
+            thread_obj = threads_cache[thread_id]
+
+            thread_contexts: List[ThreadMessageContext] = []
+            for rm in thread_obj.get("messages") or []:
+                hdrs = {
+                    (h.get("name") or "").lower(): (h.get("value") or "")
+                    for h in (rm.get("payload") or {}).get("headers") or []
+                }
+                s_email, s_name = _parse_address(hdrs.get("from", ""))
+                int_ms = int(rm.get("internalDate") or 0)
+                iso_dt, _ = _parse_iso_or_rfc_date(hdrs.get("date", ""), int_ms)
+                pt, ht, _ = _extract_gmail_parts(rm.get("payload") or {})
+                thread_contexts.append(
+                    ThreadMessageContext(
+                        provider_message_id=rm.get("id", ""),
+                        sender_email=s_email,
+                        sender_name=s_name,
+                        sent_at=iso_dt,
+                        subject=hdrs.get("subject", "(No subject)"),
+                        body_text=sanitize_email_content(pt or ht, is_html=not bool(pt)),
+                    )
+                )
+
+            t_hdrs = {
+                (h.get("name") or "").lower(): (h.get("value") or "")
+                for h in (raw_msg.get("payload") or {}).get("headers") or []
+            }
+            sender_email, sender_name = _parse_address(t_hdrs.get("from", ""))
+            to_list = [addr for addr, _ in (_parse_address(x) for x in t_hdrs.get("to", "").split(",")) if addr]
+            subject = (t_hdrs.get("subject") or "(No subject)").strip()
+            int_ms = int(raw_msg.get("internalDate") or 0)
+            sent_iso, sent_ts = _parse_iso_or_rfc_date(t_hdrs.get("date", ""), int_ms)
+            plain_txt, html_txt, attachments = _extract_gmail_parts(raw_msg.get("payload") or {})
+            clean_body = sanitize_email_content(plain_txt or html_txt, is_html=not bool(plain_txt))
+            is_promo, promo_reason = _detect_promo_headers(t_hdrs, sender_email, subject)
+
+            emails.append(
+                FetchedEmail(
+                    provider_message_id=mid,
+                    provider_thread_id=thread_id,
+                    internet_message_id=(t_hdrs.get("message-id") or "").strip(),
+                    sender_email=sender_email,
+                    sender_name=sender_name,
+                    recipients=to_list,
+                    subject=subject,
+                    sent_at=sent_iso,
+                    internal_timestamp=sent_ts,
+                    body_text=clean_body,
+                    attachment_names=attachments,
+                    is_automated_or_promo=is_promo,
+                    promo_reason=promo_reason,
+                    thread_messages=thread_contexts,
+                    in_reply_to=(t_hdrs.get("in-reply-to") or "").strip(),
+                    references_header=(t_hdrs.get("references") or "").strip(),
+                )
+            )
+    return emails, latest_history_id, False
+
+
+async def register_microsoft_subscription(
+    *,
+    access_token: str,
+    refresh_fn: TokenRefreshFn,
+    notification_url: str,
+    client_state_secret: str,
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> Dict[str, Any]:
+    """Create a Microsoft Graph change notification subscription on /me/mailFolders('Inbox')/messages."""
+    from datetime import timedelta
+
+    if not notification_url.startswith("https://"):
+        raise ValueError("Microsoft Graph notification_url must be a public HTTPS URL.")
+    exp_iso = (datetime.now(timezone.utc) + timedelta(minutes=4200)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    payload = {
+        "changeType": "created",
+        "notificationUrl": notification_url,
+        "lifecycleNotificationUrl": notification_url,
+        "resource": "me/mailFolders('Inbox')/messages",
+        "expirationDateTime": exp_iso,
+        "clientState": client_state_secret,
+    }
+    async with httpx.AsyncClient(timeout=20.0, transport=transport) as client:
+        resp, _ = await _authed_request(
+            client,
+            "POST",
+            "https://graph.microsoft.com/v1.0/subscriptions",
+            access_token,
+            refresh_fn,
+            json_body=payload,
+        )
+        data = resp.json()
+    return {
+        "subscription_id": str(data.get("id") or ""),
+        "expires_at": str(data.get("expirationDateTime") or exp_iso),
+        "resource": str(data.get("resource") or payload["resource"]),
+    }
+
+
+async def renew_microsoft_subscription(
+    *,
+    access_token: str,
+    refresh_fn: TokenRefreshFn,
+    subscription_id: str,
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> Dict[str, Any]:
+    """Extend a Microsoft Graph mail subscription before expiration."""
+    from datetime import timedelta
+
+    exp_iso = (datetime.now(timezone.utc) + timedelta(minutes=4200)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    async with httpx.AsyncClient(timeout=20.0, transport=transport) as client:
+        resp, _ = await _authed_request(
+            client,
+            "PATCH",
+            f"https://graph.microsoft.com/v1.0/subscriptions/{subscription_id}",
+            access_token,
+            refresh_fn,
+            json_body={"expirationDateTime": exp_iso},
+        )
+        data = resp.json()
+    return {
+        "subscription_id": str(data.get("id") or subscription_id),
+        "expires_at": str(data.get("expirationDateTime") or exp_iso),
+    }
+
+
+async def fetch_single_outlook_message(
+    *,
+    access_token: str,
+    refresh_fn: TokenRefreshFn,
+    message_id: str,
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> Optional[FetchedEmail]:
+    """Fetch one Microsoft Graph message by ID for webhook event reconciliation."""
+    async with httpx.AsyncClient(timeout=20.0, transport=transport) as client:
+        resp, tok = await _authed_request(
+            client,
+            "GET",
+            f"https://graph.microsoft.com/v1.0/me/messages/{message_id}",
+            access_token,
+            refresh_fn,
+            params={
+                "$select": "id,internetMessageId,conversationId,subject,from,toRecipients,receivedDateTime,body,hasAttachments",
+            },
+        )
+        item = resp.json()
+        if not item.get("id"):
+            return None
+        convo_id = item.get("conversationId") or item["id"]
+        from_obj = ((item.get("from") or {}).get("emailAddress") or {})
+        sender_email = (from_obj.get("address") or "").lower().strip()
+        sender_name = (from_obj.get("name") or "").strip()
+        recipients = [
+            ((r.get("emailAddress") or {}).get("address") or "").lower().strip()
+            for r in (item.get("toRecipients") or [])
+            if (r.get("emailAddress") or {}).get("address")
+        ]
+        subject = (item.get("subject") or "(No subject)").strip()
+        sent_iso, sent_ts = _parse_iso_or_rfc_date(item.get("receivedDateTime") or "")
+        body_obj = item.get("body") or {}
+        is_html = (body_obj.get("contentType") or "").lower() == "html"
+        clean_body = sanitize_email_content(body_obj.get("content") or "", is_html=is_html)
+        is_promo, promo_reason = _detect_promo_headers({}, sender_email, subject)
+        return FetchedEmail(
+            provider_message_id=item["id"],
+            provider_thread_id=convo_id,
+            internet_message_id=(item.get("internetMessageId") or "").strip(),
+            sender_email=sender_email,
+            sender_name=sender_name,
+            recipients=recipients,
+            subject=subject,
+            sent_at=sent_iso,
+            internal_timestamp=sent_ts,
+            body_text=clean_body,
+            is_automated_or_promo=is_promo,
+            promo_reason=promo_reason,
+            thread_messages=[
+                ThreadMessageContext(
+                    provider_message_id=item["id"],
+                    sender_email=sender_email,
+                    sender_name=sender_name,
+                    sent_at=sent_iso,
+                    subject=subject,
+                    body_text=clean_body,
+                )
+            ],
+        )

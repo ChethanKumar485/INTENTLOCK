@@ -1,0 +1,17 @@
+{
+  "console_errors": [],
+  "http_errors": [],
+  "screenshots": [
+    "01_landing_page.png",
+    "02_request_analyzer_bakery.png",
+    "03_email_sync_dashboard.png",
+    "05_intentgraph_dependencies.png",
+    "05b_conflictdna_conflicts.png",
+    "06_failurelens_risk.png",
+    "07_intenttwin_simulation.png",
+    "08_client_portal_governance.png",
+    "09_proofchain_traceability.png",
+    "04_intelligence_overview.png",
+    "10_mobile_responsive.png"
+  ]
+}

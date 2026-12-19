@@ -49,10 +49,17 @@ flowchart LR
 | `OLLAMA_API_KEY` | Server (Secret) | Optional | Bearer token if your remote Ollama reverse proxy enforces authentication. Never prefix with `VITE_`. |
 | `OLLAMA_MODEL` | Server | Optional | Default `qwen2.5:7b` (or `llama3.1:8b`). |
 | `OLLAMA_TIMEOUT_SECONDS` | Server | Optional | Default `8.0` to stay within Vercel's `10s` Hobby function timeout. |
-| `INTENTLOCK_RATE_LIMIT_PER_MIN` | Server | Optional | Default `60` POST requests/minute per IP per warm instance. |
+| `LLM_PROVIDER` / `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | Server (Secret) | Optional | Configure hosted open-weights inference (`groq`, `together`, `huggingface`, `openai_compatible`) with timeout (`LLM_TIMEOUT_MS=8000`) & max tokens (`LLM_MAX_TOKENS=1400`). |
+| `EMBEDDING_PROVIDER` / `EMBEDDING_MODEL` / `EMBEDDING_API_KEY` | Server (Secret) | Optional | Remote lightweight embedding inference (`BAAI/bge-small-en-v1.5`). Falls back cleanly to deterministic pure-Python `lexical-ngram-256`. |
+| `INTENTLOCK_MATCH_HIGH_THRESHOLD` / `_MEDIUM_THRESHOLD` | Server | Optional | Hybrid semantic matching thresholds (defaults `0.64` / `0.36`). |
+| `GMAIL_PUBSUB_TOPIC` / `GMAIL_WEBHOOK_VERIFICATION_TOKEN` / `GMAIL_WEBHOOK_AUDIENCE` | Server (Secret) | For Gmail Push | Google Cloud Pub/Sub topic (`projects/<id>/topics/<name>`) + webhook authentication verification token/OIDC audience. |
+| `MS_WEBHOOK_CLIENT_STATE_SECRET` | Server (Secret) | For Outlook Push | Secret string hashed & verified against incoming Microsoft Graph `clientState`. |
+| `WEBHOOK_BASE_URL` / `PORTAL_BASE_URL` / `CRON_SECRET` | Server (Secret) | Production | Public HTTPS origin (`https://intentlock-ebon.vercel.app`) for Graph subscriptions, client portal links, and cron worker Bearer authentication. |
+| `INTENTLOCK_RATE_LIMIT_PER_MIN` | Server | Optional | Default `60` POST requests/minute per IP backed by `rate_limit_buckets` in PostgreSQL/SQLite. |
 | `INTENTLOCK_CORS_ORIGINS` | Server | Optional | Comma-separated origins; Vercel's `VERCEL_URL` and `VERCEL_PROJECT_PRODUCTION_URL` are auto-included. |
 | `DATABASE_URL` | Server (Secret) | Recommended for Email Sync | PostgreSQL connection string (`postgresql://...`, powered by `pg8000`). Uses local ACID SQLite when unset (`/tmp/intentlock.db` on Vercel is ephemeral across cold starts). |
-| `INTENTLOCK_ENCRYPTION_KEY` | Server (Secret) | Required in Prod for Email | 32-byte key / secret for AES-256-GCM encryption of OAuth tokens and relevant email bodies. |
+| `INTENTLOCK_ENCRYPTION_KEY` | Server (Secret) | Required in Prod for Email | 32-byte key / secret for AES-256-GCM encryption of OAuth tokens, synced email bodies, and ConflictDNA uploaded documents. |
+| `GITHUB_TOKEN` | Server (Secret) | Optional (ProofChain) | Personal/App token used strictly when calling optional `POST /api/intelligence/projects/{id}/proofchain/github` with `verify_live: true`. |
 | `INTENTLOCK_SESSION_SECRET` | Server (Secret) | Recommended | HMAC secret used to hash HttpOnly workspace sessions. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Server (Secret) | For Gmail OAuth | Google Cloud OAuth 2.0 Web Application credentials (`gmail.readonly` scope). |
 | `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` | Server (Secret) | For Outlook OAuth | Microsoft Entra ID app credentials (`Mail.Read`, `offline_access` scopes). |
@@ -72,6 +79,15 @@ flowchart LR
      - Local: `http://localhost:5173/api/email/oauth/callback/microsoft`
      - Vercel Production: `https://intentlock-ebon.vercel.app/api/email/oauth/callback/microsoft`
    - Under API Permissions -> Microsoft Graph -> Delegated: add `openid`, `profile`, `email`, `offline_access`, `Mail.Read`.
+3. **Google Cloud Pub/Sub + Gmail Watch (Inbound Reply Webhooks)**:
+   - Create a Pub/Sub Topic (e.g., `projects/<gcp-project-id>/topics/intentlock-gmail-push`) and grant `roles/pubsub.publisher` on that topic to Gmail's service account `gmail-api-push@system.gserviceaccount.com`.
+   - Create a Push Subscription pointing to `https://intentlock-ebon.vercel.app/api/webhooks/gmail?token=<GMAIL_WEBHOOK_VERIFICATION_TOKEN>` (or enable OIDC authentication matching `GMAIL_WEBHOOK_AUDIENCE`).
+   - Set `GMAIL_PUBSUB_TOPIC` and `GMAIL_WEBHOOK_VERIFICATION_TOKEN` (and/or `GMAIL_WEBHOOK_AUDIENCE`) in Vercel Environment Variables.
+   - Click **Enable Push Watch** in IntentLock Email Sync (calls `POST /api/email/webhooks/gmail/register/{account_id}`); renew watches periodically before 7-day expiry via `POST /api/webhooks/renew-subscriptions` with `Authorization: Bearer <CRON_SECRET>`.
+4. **Microsoft Graph Change Notifications (Outlook Inbound Webhooks)**:
+   - Set `WEBHOOK_BASE_URL=https://intentlock-ebon.vercel.app` and a strong `MS_WEBHOOK_CLIENT_STATE_SECRET` in Vercel Environment Variables.
+   - Click **Enable Push Watch** on an Outlook mailbox (`POST /api/email/webhooks/microsoft/subscribe/{account_id}`). Microsoft Graph calls `POST /api/webhooks/microsoft?validationToken=...` synchronously and receives plain-text echo confirmation.
+   - Configure a Vercel Cron or external scheduler invoking `POST /api/webhooks/process-pending` and `POST /api/webhooks/renew-subscriptions` using `Authorization: Bearer <CRON_SECRET>`.
 
 ---
 

@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
+  Cpu,
   Database,
   ExternalLink,
   FolderKanban,
@@ -11,6 +13,7 @@ import {
   Link2,
   Loader2,
   Mail,
+  Radio,
   RefreshCw,
   RotateCcw,
   Search,
@@ -25,12 +28,15 @@ import {
   EmailProvider,
   EmailProvidersResponse,
   EmailSourceContext,
+  ModelStatusResponse,
   SyncedEmailDetail,
   SyncedEmailSummary,
   SyncedProjectDetail,
   SyncedProjectSummary,
+  WebhookStatusResponse,
 } from '../types';
 import { EmailProjectReviewPanel } from './EmailProjectReviewPanel';
+import { VersionDiffLedgerView } from './VersionDiffLedgerView';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
@@ -105,14 +111,18 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [showSetupGuide, setShowSetupGuide] = useState(false);
   const [autoCheckedSetup, setAutoCheckedSetup] = useState(false);
+  const [webhookStatus, setWebhookStatus] = useState<WebhookStatusResponse | null>(null);
+  const [modelStatus, setModelStatus] = useState<ModelStatusResponse | null>(null);
 
   const refreshAll = useCallback(async () => {
     setErrorBanner(null);
     try {
-      const [pRes, dRes, prRes] = await Promise.all([
+      const [pRes, dRes, prRes, whRes, msRes] = await Promise.all([
         apiFetch('/api/email/providers'),
         apiFetch('/api/email/dashboard'),
         apiFetch('/api/projects'),
+        apiFetch('/api/email/webhooks/status'),
+        fetch(`${API_BASE}/api/model-status`),
       ]);
       if (pRes.ok) {
         const pData: EmailProvidersResponse = await pRes.json();
@@ -133,6 +143,8 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
         const pd = await prRes.json();
         setProjects(pd.projects || []);
       }
+      if (whRes.ok) setWebhookStatus(await whRes.json());
+      if (msRes.ok) setModelStatus(await msRes.json());
 
       const qs = new URLSearchParams({
         search,
@@ -301,7 +313,7 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
 
   const handleConfirmMatch = async (
     emailId: string,
-    action: 'assign_existing' | 'create_new',
+    action: 'confirm' | 'reject_match' | 'assign_existing' | 'create_new',
     projectId?: string,
     newProjectName?: string
   ) => {
@@ -311,12 +323,45 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setErrorBanner(data.detail || 'Could not confirm project match.');
+      setErrorBanner(data.detail || 'Could not update project match.');
       return;
     }
-    onNotify('Project match confirmed.');
+    onNotify(action === 'reject_match' ? 'Match rejected; email moved to unassigned queue.' : 'Project match updated.');
     setSelectedEmailDetail(data);
     await refreshAll();
+  };
+
+  const handleEnableWebhook = async (accountId: string, provider: EmailProvider) => {
+    setErrorBanner(null);
+    const endpoint =
+      provider === 'google'
+        ? `/api/email/webhooks/gmail/register/${accountId}`
+        : `/api/email/webhooks/microsoft/subscribe/${accountId}`;
+    const res = await apiFetch(endpoint, { method: 'POST', body: JSON.stringify({}) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setErrorBanner(data.detail || `Could not register ${provider} webhook subscription.`);
+      return;
+    }
+    onNotify(`Registered ${provider === 'google' ? 'Gmail Pub/Sub push watch' : 'Microsoft Graph subscription'}.`);
+    await refreshAll();
+  };
+
+  const handleProcessWebhooks = async () => {
+    const res = await apiFetch('/api/email/webhooks/process', { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      onNotify(`Webhook worker: ${data.processed} processed, ${data.emails_ingested} ingested.`);
+      await refreshAll();
+    }
+  };
+
+  const handleRetryWebhookEvent = async (eventId: string) => {
+    const res = await apiFetch(`/api/email/webhooks/events/${eventId}/retry`, { method: 'POST' });
+    if (res.ok) {
+      onNotify('Webhook event re-queued and processed.');
+      await refreshAll();
+    }
   };
 
   const handleApproveOrReject = async (
@@ -443,14 +488,36 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
               <code className="font-mono">Mail.Read</code>).
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowSetupGuide((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <KeyRound className="w-3.5 h-3.5 text-cyan-500" />
-            {showSetupGuide ? 'Hide OAuth Setup Status' : 'OAuth Setup & Redirect URIs'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {modelStatus && (
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-mono border ${
+                  modelStatus.provider_state === 'hosted_ai_active' || modelStatus.provider_state === 'local_ollama_active'
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
+                    : 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300'
+                }`}
+              >
+                <Cpu className="w-3.5 h-3.5" />
+                {modelStatus.provider_state === 'hosted_ai_active'
+                  ? `Hosted AI Active (${modelStatus.active_model})`
+                  : modelStatus.provider_state === 'local_ollama_active'
+                  ? `Local Ollama Active (${modelStatus.active_model})`
+                  : modelStatus.provider_state === 'configuration_required'
+                  ? 'AI Config Required · Deterministic Fallback'
+                  : modelStatus.provider_state === 'provider_unavailable'
+                  ? 'AI Unavailable · Deterministic Fallback'
+                  : 'Deterministic Fallback Active'}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowSetupGuide((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-cyan-500" />
+              {showSetupGuide ? 'Hide OAuth & Webhook Health' : 'OAuth, AI & Webhook Health'}
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center">
@@ -632,6 +699,15 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={() => handleEnableWebhook(acc.id, acc.provider)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border border-cyan-500/40 text-cyan-600 dark:text-cyan-300 hover:bg-cyan-500/10"
+                    title="Enable automatic push webhook notifications"
+                  >
+                    <Radio className="w-3.5 h-3.5" />
+                    Enable Push Watch
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handleConnectOAuth(acc.provider, true, acc.email_address)}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
@@ -683,6 +759,55 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
           value={dashboard?.last_successful_sync ? new Date(dashboard.last_successful_sync).toLocaleTimeString() : 'None yet'}
         />
       </section>
+
+      {/* Live Inbound Webhook Queue & Health Strip */}
+      {webhookStatus && (
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/85 dark:bg-navy-900/85 p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-bold flex items-center gap-1.5">
+              <Activity className="w-4 h-4 text-cyan-500" />
+              Inbound Reply Webhooks
+            </span>
+            <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+              Active Watches: {webhookStatus.subscriptions.filter((s) => s.status === 'active').length}
+            </span>
+            <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-300">
+              Queued Events: {webhookStatus.pending_events}
+            </span>
+            {webhookStatus.failed_events > 0 && (
+              <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-red-500/15 text-red-500">
+                Failed / Dead-Letter: {webhookStatus.failed_events}
+              </span>
+            )}
+            <span className="text-[11px] text-slate-500">
+              Gmail Pub/Sub: {webhookStatus.gmail_pubsub_configured ? 'Configured' : 'Needs Topic'} · MS Graph:{' '}
+              {webhookStatus.microsoft_webhook_configured ? 'Configured' : 'Needs ClientState'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {webhookStatus.events.slice(0, 1).map(
+              (ev) =>
+                (ev.status === 'dead_letter' || ev.status === 'retry_scheduled') && (
+                  <button
+                    key={ev.id}
+                    type="button"
+                    onClick={() => handleRetryWebhookEvent(ev.id)}
+                    className="px-2.5 py-1 rounded-lg bg-red-500/15 text-red-500 border border-red-500/30 font-semibold"
+                  >
+                    Retry Failed Event
+                  </button>
+                )
+            )}
+            <button
+              type="button"
+              onClick={handleProcessWebhooks}
+              className="px-3 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold"
+            >
+              Process Pending Events
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Sub-view Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1017,6 +1142,13 @@ export const EmailIntegrationView: React.FC<EmailIntegrationViewProps> = ({
                     </div>
                   ))}
                 </div>
+
+                {/* Improvement 2 & 3: Reconciliation, Client Portal Links, Immutable Baselines, Diff & Change Requests */}
+                <VersionDiffLedgerView
+                  project={selectedProjectDetail}
+                  onRefreshProject={() => loadProjectDetail(selectedProjectDetail.id)}
+                  onNotify={onNotify}
+                />
               </div>
             )}
           </div>

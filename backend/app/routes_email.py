@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import PlainTextResponse, RedirectResponse
 
 from app.config import settings
 from app.db.database import get_db
@@ -31,10 +31,22 @@ from app.email.security import (
     is_encryption_configured,
 )
 from app.email.sync_engine import retry_failed_email_jobs, run_account_sync, start_background_sync
+from app.email.reconciler import reconcile_reply_with_project
+from app.email.webhooks import (
+    decode_gmail_pubsub_payload,
+    handle_microsoft_notifications,
+    process_pending_webhook_events,
+    register_gmail_push_watch,
+    register_microsoft_mail_subscription,
+    renew_expiring_subscriptions,
+    verify_gmail_pubsub_auth,
+)
 from app.models.email_schemas import (
     ConflictResolutionRequest,
     EmailReviewRequest,
+    GmailWatchRequest,
     MatchResolutionRequest,
+    MicrosoftSubscribeRequest,
     OAuthStartRequest,
     RetryFailedRequest,
     SendQuestionsEmailRequest,
@@ -564,3 +576,215 @@ async def send_clarification_questions_email(
         "thread_id": sent_meta.get("thread_id", ""),
         "sent_at": sent_at,
     }
+
+
+# ------------------------------------------------------------------
+# Improvement 2: Gmail & Microsoft Inbound Webhooks + Reconciliation
+# ------------------------------------------------------------------
+def _verify_cron_or_session(request: Request) -> Optional[str]:
+    cron_secret = (os.getenv("CRON_SECRET", "") or settings.cron_secret).strip()
+    auth = request.headers.get("Authorization", "")
+    if cron_secret and auth.lower().startswith("bearer "):
+        tok = auth.split(" ", 1)[1].strip()
+        if secrets.compare_digest(tok, cron_secret):
+            return None  # System cron authorized across tenants
+    return _require_existing_session(request)
+
+
+@email_router.post("/api/webhooks/gmail", status_code=status.HTTP_202_ACCEPTED)
+async def gmail_pubsub_webhook(request: Request, token: str = "") -> Dict[str, Any]:
+    """Authenticated Google Cloud Pub/Sub push webhook ingress for Gmail notifications."""
+    auth_res = await verify_gmail_pubsub_auth(
+        authorization_header=request.headers.get("Authorization", ""),
+        query_token=token or request.headers.get("X-Goog-Channel-Token", ""),
+    )
+    if not auth_res.get("verified"):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=auth_res.get("reason", "Unauthorized webhook"))
+
+    try:
+        body = await request.json()
+        decoded = decode_gmail_pubsub_payload(body)
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid Pub/Sub payload: {exc}") from exc
+
+    repo = _repo()
+    email_addr = decoded["email_address"]
+    acc = repo.get_email_account_by_address("google", email_addr)
+    if not acc:
+        return {"status": "ignored", "reason": "Mailbox is not connected to IntentLock."}
+
+    idemp = f"gmail:{email_addr}:{decoded['pubsub_message_id'] or decoded['history_id']}"
+    subs = [s for s in repo.list_webhook_subscriptions(acc["user_id"]) if s["account_id"] == acc["id"] and s["provider"] == "google"]
+    sub_id = subs[0]["id"] if subs else None
+
+    evt_id, job_id, created = repo.persist_webhook_event_and_job(
+        user_id=acc["user_id"],
+        account_id=acc["id"],
+        provider="google",
+        subscription_id=sub_id,
+        idempotency_key=idemp,
+        external_event_id=decoded["pubsub_message_id"],
+        history_id=decoded["history_id"],
+        payload=decoded,
+    )
+    return {
+        "status": "queued" if created else "duplicate_ignored",
+        "event_id": evt_id,
+        "job_id": job_id,
+        "history_id": decoded["history_id"],
+    }
+
+
+@email_router.post("/api/webhooks/microsoft")
+async def microsoft_graph_webhook(
+    request: Request,
+    validationToken: Optional[str] = Query(default=None),
+) -> Any:
+    """Microsoft Graph subscription validation handshake & clientState-verified notification ingress."""
+    if validationToken is not None:
+        return PlainTextResponse(content=validationToken, status_code=status.HTTP_200_OK)
+
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid Graph notification JSON: {exc}") from exc
+
+    notifications = body.get("value")
+    if not isinstance(notifications, list):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Expected 'value' array in Graph payload.")
+
+    repo = _repo()
+    result = handle_microsoft_notifications(repo=repo, notifications=notifications)
+    if notifications and result["queued"] == 0 and result["duplicates"] == 0 and result["rejected"] > 0:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid subscription or clientState verification failed.")
+    return result
+
+
+@email_router.post("/api/email/webhooks/gmail/register/{account_id}")
+async def register_gmail_webhook_endpoint(
+    account_id: str,
+    payload: GmailWatchRequest,
+    request: Request,
+) -> Dict[str, Any]:
+    user_id = _require_existing_session(request)
+    try:
+        sub = await register_gmail_push_watch(
+            repo=_repo(),
+            user_id=user_id,
+            account_id=account_id,
+            topic_name=payload.topic_name,
+        )
+        return {"status": "active", "subscription": sub}
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@email_router.post("/api/email/webhooks/microsoft/subscribe/{account_id}")
+async def register_microsoft_webhook_endpoint(
+    account_id: str,
+    payload: MicrosoftSubscribeRequest,
+    request: Request,
+) -> Dict[str, Any]:
+    user_id = _require_existing_session(request)
+    try:
+        sub = await register_microsoft_mail_subscription(
+            repo=_repo(),
+            user_id=user_id,
+            account_id=account_id,
+            notification_url=payload.notification_url,
+        )
+        return {"status": "active", "subscription": sub}
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@email_router.get("/api/email/webhooks/status")
+async def get_webhook_status(request: Request, response: Response) -> Dict[str, Any]:
+    user_id, _ = _resolve_or_create_session(request, response)
+    repo = _repo()
+    subs = repo.list_webhook_subscriptions(user_id=user_id)
+    events = repo.list_webhook_events(user_id=user_id, limit=25)
+    pending_count = sum(1 for e in events if e["status"] in ("queued", "retry_scheduled"))
+    failed_count = sum(1 for e in events if e["status"] in ("dead_letter", "retry_scheduled"))
+    return {
+        "subscriptions": subs,
+        "events": events,
+        "pending_events": pending_count,
+        "failed_events": failed_count,
+        "gmail_pubsub_configured": bool((os.getenv("GMAIL_PUBSUB_TOPIC", "") or settings.gmail_pubsub_topic).strip()),
+        "gmail_webhook_auth_configured": bool(
+            (os.getenv("GMAIL_WEBHOOK_VERIFICATION_TOKEN", "") or settings.gmail_webhook_token).strip()
+            or (os.getenv("GMAIL_WEBHOOK_AUDIENCE", "") or settings.gmail_webhook_audience).strip()
+        ),
+        "microsoft_webhook_configured": bool((os.getenv("MS_WEBHOOK_CLIENT_STATE_SECRET", "") or settings.ms_webhook_secret).strip()),
+        "public_webhook_urls": {
+            "gmail": f"{settings.resolved_public_base_url.rstrip('/')}/api/webhooks/gmail",
+            "microsoft": f"{settings.resolved_public_base_url.rstrip('/')}/api/webhooks/microsoft",
+        },
+    }
+
+
+@email_router.post("/api/email/webhooks/process")
+async def process_user_webhooks(request: Request) -> Dict[str, Any]:
+    user_id = _require_existing_session(request)
+    return await process_pending_webhook_events(repo=_repo(), user_id=user_id, limit=15)
+
+
+@email_router.post("/api/email/webhooks/events/{event_id}/retry")
+async def retry_single_webhook_event(event_id: str, request: Request) -> Dict[str, Any]:
+    user_id = _require_existing_session(request)
+    repo = _repo()
+    if not repo.reset_webhook_event_for_retry(user_id, event_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Webhook event not found.")
+    return await process_pending_webhook_events(repo=repo, user_id=user_id, limit=10)
+
+
+@email_router.post("/api/webhooks/process-pending")
+async def cron_process_pending_webhooks(request: Request) -> Dict[str, Any]:
+    user_id = _verify_cron_or_session(request)
+    return await process_pending_webhook_events(repo=_repo(), user_id=user_id, limit=25)
+
+
+@email_router.post("/api/webhooks/renew-subscriptions")
+async def cron_renew_subscriptions(request: Request) -> Dict[str, Any]:
+    user_id = _verify_cron_or_session(request)
+    return await renew_expiring_subscriptions(repo=_repo(), user_id=user_id)
+
+
+@email_router.get("/api/projects/{project_id}/reconciliation")
+async def get_project_reconciliation(project_id: str, request: Request) -> Dict[str, Any]:
+    user_id = _require_existing_session(request)
+    repo = _repo()
+    proj = repo.get_project_detail(user_id, project_id)
+    if not proj:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
+    timeline = repo.get_reconciliation_timeline(user_id, project_id)
+    return {
+        "project_id": project_id,
+        "readiness_score": proj["readiness_score"],
+        "readiness_band": proj["readiness_band"],
+        "questions": proj["questions"],
+        **timeline,
+    }
+
+
+@email_router.post("/api/projects/{project_id}/reconcile/{email_id}")
+async def manual_reconcile_email(project_id: str, email_id: str, request: Request) -> Dict[str, Any]:
+    user_id = _require_existing_session(request)
+    repo = _repo()
+    detail = repo.get_synced_email_detail(user_id, email_id)
+    if not detail:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Synced email not found.")
+    analysis = detail.get("analysis") or {}
+    return reconcile_reply_with_project(
+        repo=repo,
+        user_id=user_id,
+        project_id=project_id,
+        synced_email_id=email_id,
+        reply_text=detail.get("sanitized_body_text") or detail.get("subject") or "",
+        analysis_dict={
+            "confirmed": analysis.get("confirmed_requirements") or [],
+            "unclear": analysis.get("unclear_requirements") or [],
+        },
+        source_type="manual_reconciliation",
+    )

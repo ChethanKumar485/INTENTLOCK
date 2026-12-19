@@ -786,3 +786,40 @@ def test_9_send_questions_to_client_email(tmp_path: Path, monkeypatch: pytest.Mo
         },
     )
     assert resp_iso.status_code == 404
+
+
+def test_10_same_oauth_email_across_new_sessions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Regression: connecting the same OAuth email from a second workspace session must not raise users_primary_email_key duplicate errors."""
+    monkeypatch.setenv("INTENTLOCK_DB_PATH", str(tmp_path / "same_email.db"))
+    monkeypatch.setenv("INTENTLOCK_ENCRYPTION_KEY", "test-secret-key-32-chars-minimum!")
+    get_db(force_reinit=True)
+    repo = WorkspaceRepository(get_db())
+
+    _, uid_1 = repo.create_session()
+    _, uid_2 = repo.create_session()
+
+    acc1 = repo.upsert_email_account(
+        user_id=uid_1,
+        provider="google",
+        email_address="oauth.user@example.com",
+        display_name="Session One",
+        scopes=["https://www.googleapis.com/auth/gmail.readonly"],
+        access_token="tok-1",
+        refresh_token="ref-1",
+        token_expires_at="2099-01-01T00:00:00+00:00",
+    )
+    acc2 = repo.upsert_email_account(
+        user_id=uid_2,
+        provider="google",
+        email_address="oauth.user@example.com",
+        display_name="Session Two",
+        scopes=["https://www.googleapis.com/auth/gmail.readonly"],
+        access_token="tok-2",
+        refresh_token="ref-2",
+        token_expires_at="2099-01-01T00:00:00+00:00",
+    )
+    assert acc1["email_address"] == "oauth.user@example.com"
+    assert acc2["email_address"] == "oauth.user@example.com"
+    assert acc1["id"] != acc2["id"]
+    # Isolation still strictly enforced per workspace session
+    assert repo.get_email_account(uid_2, acc1["id"]) is None

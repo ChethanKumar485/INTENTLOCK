@@ -104,6 +104,24 @@ Open `http://localhost:5173`.
 
 ---
 
+## Predictive Intelligence & Scope Governance Modules (v3.0)
+
+Click **Intelligence Center** in the workspace sidebar to run:
+1. **IntentGraph (`intent_graph.py`)**: Hybrid dependency knowledge graph with 3-color DFS circular-dependency detection, interactive SVG canvas + accessible table view, Approve/Reject/Convert-to-Question controls, and strict isolation from confirmed scope.
+2. **ConflictDNA (`conflict_dna.py`)**: Cross-document evidence comparison across emails, proposals, contracts, portal answers, and meeting notes (`.txt`, `.md`, OOXML `.docx`, `.pdf` + scanned-OCR notice), normalizing INR (`₹`/lakh/cr), USD, EUR, durations, and dates with authority precedence.
+3. **FailureLens (`failure_lens.py`)**: Deterministic `0–100` pre-development risk engine strictly separated from Readiness Score, tracking assessment confidence, 4-pillar risk heatmaps, evidence-gated mitigations, and historical risk curves.
+4. **IntentTwin (`intent_twin.py`)**: Isolated What-If Digital Twin using three-point PERT `(O+4M+P)/6` and Critical Path Method (CPM) forward/backward passes, disclosing missing rates instead of inventing salaries, and promoting scenarios only into `Draft` Scope Change Requests.
+5. **ProofChain (`proof_chain.py`)**: End-to-end traceability linking Verified Requirements -> Tasks -> Given-When-Then Acceptance Criteria -> Tests (`Not Executed` by default) -> Delivery Evidence -> Formal Client Acceptance, reporting 7 numerator/denominator metrics (`Not Applicable` on `0` denominator).
+
+### Additional Documentation
+- [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) — 27+ core + 14 Predictive Intelligence tables & indexes
+- [ENVIRONMENT_SETUP.md](ENVIRONMENT_SETUP.md) — Environment configuration for AI, OAuth, Pub/Sub & PostgreSQL
+- [USER_GUIDE.md](USER_GUIDE.md) — End-to-end walkthrough across Analyzer, Email Sync, Portal & Intelligence Center
+- [IMPLEMENTATION_REPORT.md](IMPLEMENTATION_REPORT.md) — Feature status matrix & implementation summary
+- [TEST_REPORT.md](TEST_REPORT.md) — Automated pytest, synthetic 50-case benchmark & build verification
+
+---
+
 ## Team Asterisk
 
 - **Amuna Raj** — Product and Requirements Engineering

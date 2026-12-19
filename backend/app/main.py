@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.config import settings
+from app.config import resolve_embedding_config, settings
 from app.models.schemas import (
     AnalyzeRequest,
     AnalysisResponse,
@@ -23,11 +23,13 @@ from app.models.schemas import (
 from app.pipeline.brief_generator import run_full_pipeline
 from app.pipeline.contradictions import detect_contradictions_and_dependencies
 from app.pipeline.ingestion import ingest_request
-from app.pipeline.llm_extractor import check_ollama_status
+from app.pipeline.llm_extractor import check_llm_provider_status, check_ollama_status
 from app.pipeline.nlp_scanner import scan_ambiguities
 from app.pipeline.readiness import compute_readiness_from_counts
 from app.pipeline.verification_gate import run_verification_gate
 from app.routes_email import email_router
+from app.routes_intelligence import intelligence_router
+from app.routes_portal import portal_router
 
 # Privacy-first logging: never log client request payloads
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -43,11 +45,13 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-IntentLock-Session"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-IntentLock-Session", "Authorization"],
 )
 
 app.include_router(email_router)
+app.include_router(portal_router)
+app.include_router(intelligence_router)
 
 _RATE_BUCKETS: Dict[str, Deque[float]] = defaultdict(deque)
 
@@ -66,20 +70,36 @@ async def security_and_rate_limit(request: Request, call_next: Any) -> Any:
         except ValueError:
             pass
 
-    # Sliding-window rate limit on compute endpoints
-    if request.method == "POST" and request.url.path.startswith("/api/"):
+    # Distributed DB-backed sliding-window rate limit on POST compute/portal endpoints
+    if request.method == "POST" and request.url.path.startswith("/api/") and not request.url.path.startswith("/api/webhooks/"):
         forwarded = request.headers.get("x-forwarded-for", "")
         client_ip = forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else "local")
-        now = time.monotonic()
-        bucket = _RATE_BUCKETS[client_ip]
-        while bucket and now - bucket[0] > 60.0:
-            bucket.popleft()
-        if len(bucket) >= settings.rate_limit_per_minute:
+        bucket_key = f"ip:{client_ip}"
+        allowed = True
+        try:
+            from app.db.database import get_db
+            from app.db.repository import WorkspaceRepository
+
+            allowed, _ = WorkspaceRepository(get_db()).check_rate_limit(
+                bucket_key=bucket_key,
+                limit=settings.rate_limit_per_minute,
+                window_seconds=60,
+            )
+        except Exception:
+            now = time.monotonic()
+            bucket = _RATE_BUCKETS[client_ip]
+            while bucket and now - bucket[0] > 60.0:
+                bucket.popleft()
+            if len(bucket) >= settings.rate_limit_per_minute:
+                allowed = False
+            else:
+                bucket.append(now)
+
+        if not allowed:
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 content={"detail": "Rate limit exceeded. Please wait a moment before retrying."},
             )
-        bucket.append(now)
 
     response = await call_next(request)
     # Never cache confidential client analysis responses in shared CDN/browser caches
@@ -119,8 +139,9 @@ async def health() -> Dict[str, Any]:
 
 @app.get("/api/model-status")
 async def model_status() -> Dict[str, Any]:
-    """Report live Ollama availability and fallback status honestly."""
-    ollama_info = await check_ollama_status()
+    """Report live Hosted LLM, Local Ollama, Embedding, and Deterministic Fallback status honestly."""
+    llm_info = await check_llm_provider_status()
+    emb_provider, emb_url, emb_key, emb_model = resolve_embedding_config()
     nlp_engine = "deterministic_pos_lexical_engine"
     try:
         import spacy  # type: ignore
@@ -130,11 +151,26 @@ async def model_status() -> Dict[str, Any]:
     except Exception:
         pass
 
+    emb_configured = bool(emb_provider and emb_url and (emb_key or emb_provider == "ollama"))
     return {
-        "ollama": ollama_info,
+        "ollama": llm_info,
+        "provider": llm_info.get("provider", "deterministic_fallback"),
+        "provider_state": llm_info.get("provider_state", "Deterministic Fallback Active"),
+        "active_model": llm_info.get("active_model"),
+        "configured_model": llm_info.get("configured_model"),
+        "embedding": {
+            "provider": emb_provider or "lexical_ngram_256",
+            "model": emb_model if emb_configured else "lexical-ngram-256",
+            "configured": emb_configured,
+            "mode": "hosted_embedding" if emb_configured else "deterministic_lexical_embedding",
+        },
         "nlp_engine": nlp_engine,
         "fallback_available": True,
-        "default_inference_mode": "ollama" if ollama_info["available"] else "deterministic_fallback",
+        "default_inference_mode": (
+            llm_info.get("provider", "hosted_llm")
+            if llm_info.get("available")
+            else "deterministic_fallback"
+        ),
     }
 
 
@@ -142,11 +178,29 @@ async def model_status() -> Dict[str, Any]:
 async def analyze(payload: AnalyzeRequest) -> AnalysisResponse:
     """Run the complete 5-stage Hybrid Requirement Intelligence Engine on a pasted client request."""
     try:
-        return await run_full_pipeline(
+        res = await run_full_pipeline(
             raw_text=payload.raw_text,
             prefer_llm=payload.prefer_llm,
             thresholds=payload.thresholds,
         )
+        try:
+            from app.db.database import get_db
+            from app.db.repository import WorkspaceRepository
+
+            inf = res.inference
+            WorkspaceRepository(get_db()).record_ai_inference_log(
+                user_id=None,
+                provider=inf.provider,
+                model=inf.model_name,
+                prompt_tokens=inf.prompt_tokens,
+                completion_tokens=inf.completion_tokens,
+                latency_ms=inf.processing_ms,
+                status=inf.provider_state,
+                error_code="" if inf.mode != "deterministic_fallback" else (inf.fallback_reason or "")[:60],
+            )
+        except Exception:
+            pass
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except Exception as exc:

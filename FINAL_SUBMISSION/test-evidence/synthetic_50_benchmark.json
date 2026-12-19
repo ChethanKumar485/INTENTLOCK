@@ -1,0 +1,17 @@
+﻿{
+  "dataset": "50 synthetic labelled evaluation cases (deterministic fallback mode)",
+  "total_cases": 50,
+  "total_confirmed_items": 131,
+  "unsupported_confirmed_items": 0,
+  "unsupported_confirmed_rate_pct": 0.0,
+  "evidence_offset_failures": 0,
+  "evidence_offset_accuracy_pct": 100.0,
+  "expected_ambiguity_indicators": 47,
+  "detected_ambiguity_indicators": 47,
+  "ambiguity_recall_pct": 100.0,
+  "bounded_context_false_positives": 0,
+  "contradiction_detection_rate_pct": 100.0,
+  "injection_guard_detection_rate_pct": 100.0,
+  "avg_latency_ms": 12.09,
+  "max_latency_ms": 273.87
+}

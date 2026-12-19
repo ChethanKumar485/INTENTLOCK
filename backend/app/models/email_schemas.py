@@ -22,9 +22,17 @@ class SyncTriggerRequest(BaseModel):
 
 
 class MatchResolutionRequest(BaseModel):
-    action: Literal["assign_existing", "create_new"]
+    action: Literal["confirm", "reject_match", "assign_existing", "create_new"]
     project_id: Optional[str] = None
     new_project_name: Optional[str] = Field(default=None, max_length=140)
+
+
+class GmailWatchRequest(BaseModel):
+    topic_name: Optional[str] = Field(default=None, max_length=256)
+
+
+class MicrosoftSubscribeRequest(BaseModel):
+    notification_url: Optional[str] = Field(default=None, max_length=500)
 
 
 class EmailReviewRequest(BaseModel):

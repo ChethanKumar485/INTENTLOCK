@@ -2,6 +2,7 @@ import React from 'react';
 import {
   BarChart3,
   Bookmark,
+  BrainCircuit,
   CheckSquare,
   Cpu,
   FileText,
@@ -18,6 +19,7 @@ import {
 export type NavSection =
   | 'analyzer'
   | 'email'
+  | 'intelligence'
   | 'brief'
   | 'deliverables'
   | 'questions'
@@ -30,7 +32,7 @@ interface AppSidebarProps {
   emailConnected: boolean;
   savedCount: number;
   historyCount: number;
-  inferenceMode: 'ollama' | 'deterministic_fallback';
+  inferenceMode: 'hosted_llm' | 'ollama' | 'deterministic_fallback' | string;
   modelName?: string;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -62,6 +64,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const navItems: Array<{ id: NavSection; label: string; icon: React.ReactNode; dot?: boolean }> = [
     { id: 'analyzer', label: 'Request Analyzer', icon: <Home className="w-4 h-4" /> },
     { id: 'email', label: 'Email Sync', icon: <Mail className="w-4 h-4" />, dot: emailConnected },
+    { id: 'intelligence', label: 'Intelligence Center', icon: <BrainCircuit className="w-4 h-4" /> },
     { id: 'brief', label: 'Project Brief', icon: <FileText className="w-4 h-4" /> },
     { id: 'deliverables', label: 'Deliverables', icon: <CheckSquare className="w-4 h-4" /> },
     { id: 'questions', label: 'Questions', icon: <HelpCircle className="w-4 h-4" /> },
@@ -236,7 +239,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 Requirement Intelligence
               </div>
               <div className="text-[10px] text-indigo-200/80 truncate mt-0.5">
-                {inferenceMode === 'ollama' ? `Ollama (${modelName || 'local'})` : 'Analyze · Clarify · Verify'}
+                {inferenceMode === 'hosted_llm'
+                  ? `Hosted AI (${modelName || 'remote'})`
+                  : inferenceMode === 'ollama'
+                  ? `Ollama (${modelName || 'local'})`
+                  : 'Deterministic Fallback'}
               </div>
             </div>
           </div>

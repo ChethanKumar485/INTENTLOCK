@@ -118,8 +118,10 @@ class CandidateRequirement(BaseModel):
     end: Optional[int] = None
     sentence_id: Optional[str] = None
     claimed_state: RequirementState = RequirementState.CONFIRMED
-    extraction_source: Literal["ollama_llm", "deterministic_rule_engine"] = "deterministic_rule_engine"
+    extraction_source: Literal["hosted_llm", "ollama_llm", "deterministic_rule_engine"] = "deterministic_rule_engine"
     category_tag: str = "functional"
+    confidence: float = 0.85
+    extraction_model: str = "deterministic_rule_engine"
 
 
 class OntologySlotAssessment(BaseModel):
@@ -301,13 +303,24 @@ class ProjectBrief(BaseModel):
 
 
 class InferenceStatus(BaseModel):
-    """Honest disclosure of whether local LLM or deterministic fallback ran."""
+    """Honest disclosure of whether hosted LLM, local Ollama, or deterministic fallback ran."""
 
-    mode: Literal["ollama", "deterministic_fallback"]
+    mode: Literal["hosted_llm", "ollama", "deterministic_fallback"]
     model_name: str
     nlp_engine: str
     fallback_reason: Optional[str] = None
     processing_ms: int
+    provider: str = "deterministic"
+    provider_state: Literal[
+        "hosted_ai_active",
+        "local_ollama_active",
+        "deterministic_fallback",
+        "provider_unavailable",
+        "configuration_required",
+    ] = "deterministic_fallback"
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    extracted_at: Optional[str] = None
 
 
 class AnalyzeRequest(BaseModel):

@@ -26,3 +26,28 @@
 - **HTML & Prompt-Injection Defense**: `sanitize_email_content()` strips `<script>`, `<style>`, `<iframe>`, comments, zero-width overrides, and hidden elements (`display:none`, `font-size:0`), while Stage 1 treats all email & attachment text strictly as untrusted data.
 - **No Unnecessary Personal Data**: Promotions, newsletters, and irrelevant emails are pre-filtered and recorded only as deduplication metadata stubs without retaining body text.
 - **Right to Erasure**: `DELETE /api/email/accounts/{account_id}` revokes provider tokens and cascade-deletes all synced emails, threads, and job records for that mailbox.
+
+## 5. Hosted Inference, Webhooks & Client Portal Hardening
+- **Server-Side Inference Keys & Redaction**: `LLM_API_KEY` and `EMBEDDING_API_KEY` are read solely on the server (`config.py`), never prefixed with `VITE_`, and redacted (`_redact_secret_text`) from any fallback/error diagnostics.
+- **Untouched Stage 4 Verification Gate**: `backend/app/pipeline/verification_gate.py` remains the sole authority able to mark any requirement or clarification answer as Confirmed/Verified; hosted LLMs cannot bypass substring, offset, or negation checks.
+- **Webhook Spoofing & Replay Protection**:
+  - `POST /api/webhooks/gmail` authenticates Google Cloud Pub/Sub push delivery (`Authorization` OIDC tokeninfo audience/service-account validation and/or shared verification token) and deduplicates via `(provider, idempotency_key)` unique constraints.
+  - `POST /api/webhooks/microsoft` verifies per-subscription SHA-256 `clientState` digests in constant time (`secrets.compare_digest`).
+  - `POST /api/webhooks/process-pending` & `/renew-subscriptions` enforce `CRON_SECRET` Bearer verification or authenticated owner session.
+- **Distributed Rate Limiting**: `main.py` enforces persistent PostgreSQL/SQLite sliding-window buckets (`rate_limit_buckets`) shared across serverless instances.
+- **Scoped Client Sign-Off Portal Isolation**:
+  - Client portal URLs carry high-entropy cryptographic tokens stored strictly as SHA-256 digests (`client_access_tokens.token_hash`), supporting expiration, instant owner revocation, optional 6-digit OTP verification before formal approvals, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store`.
+  - Portal views strip internal developer notes, audit histories, prompt-injection details, OAuth credentials, and cross-tenant data.
+- **Immutable Baselines**: Approved `brief_versions` snapshots store a canonical `document_sha256` and block `PUT`/`DELETE` mutations (`409 Conflict`), forcing post-approval scope updates through versioned `scope_change_requests`.
+
+---
+
+## 6. Predictive Intelligence Center Hardening
+- **Upload Validation & Malware Binary Blocking (`conflict_dna.py`)**: Enforces a `2 MB` size limit, rejects PE (`MZ`) / ELF (`\x7fELF`) executables and binary NUL-byte payloads disguised as plain text (`HTTP 400`), safely parses OOXML ZIP archives (`word/document.xml`) without executing macros, gracefully flags scanned PDFs (`needs_ocr_or_manual = True`), encrypts stored document text using AES-256-GCM (`sanitized_text_enc`), and runs Stage 1 prompt-injection scanning on extracted document paragraphs.
+- **No Auto-Confirmed AI Suggestions (`intent_graph.py`)**: Suggested prerequisites and edges retain `verification_status = "suggested"` and `review_status = "pending_review"`, never polluting confirmed requirements or approved baselines.
+- **Evidence-Gated Risk Mitigation & Delivery Acceptance (`failure_lens.py`, `proof_chain.py`)**:
+  - Marking a FailureLens risk factor `resolved_with_evidence` without an `evidence_ref` is rejected (`HTTP 400`).
+  - Marking a ProofChain requirement `Accepted` without at least one passing test (`execution_status = "Passed"`) and verified delivery evidence is blocked (`HTTP 409 Conflict`).
+  - Linked GitHub commits/PRs remain informational only and never count automatically as delivery verification proof.
+- **Isolated Simulation Sandboxes (`intent_twin.py`)**: Scenarios run strictly inside isolated snapshots; promoting a scenario spawns only a `Draft` Scope Change Request requiring normal developer/client review before updating any baseline.
+- **Zero-Denominator Honesty**: ProofChain metrics return `"Not Applicable"` (`percentage = None`) when denominators equal zero—preventing false `100%` completion reporting.

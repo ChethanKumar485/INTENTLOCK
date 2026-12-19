@@ -485,21 +485,42 @@ async def run_full_pipeline(
     # Stage 2: Deterministic NLP Scan
     nlp_engine, ambiguities = scan_ambiguities(ingested)
 
-    # Stage 3: Schema-Locked LLM Extraction or Transparent Deterministic Fallback
+    # Stage 3: Schema-Locked Hosted/Local LLM Extraction or Transparent Deterministic Fallback
     fallback_reason: Optional[str] = None
     inference_mode = "deterministic_fallback"
     model_name = "deterministic_rule_engine"
+    llm_provider = "deterministic"
+    provider_state = "deterministic_fallback"
+    prompt_tokens = 0
+    completion_tokens = 0
+    extracted_at: Optional[str] = None
+
+    from datetime import datetime, timezone
+    from app.pipeline.llm_extractor import extract_with_hosted_or_local_llm
 
     if prefer_llm:
         try:
-            candidates, project_type, model_name = await extract_with_ollama(ingested, ambiguities)
-            inference_mode = "ollama"
+            candidates, project_type, model_name, llm_meta = await extract_with_hosted_or_local_llm(
+                ingested, ambiguities
+            )
+            inference_mode = llm_meta.get("mode", "ollama")
+            llm_provider = llm_meta.get("provider", "ollama")
+            provider_state = llm_meta.get("provider_state", "local_ollama_active")
+            prompt_tokens = int(llm_meta.get("prompt_tokens") or 0)
+            completion_tokens = int(llm_meta.get("completion_tokens") or 0)
+            extracted_at = llm_meta.get("extracted_at")
         except Exception as exc:
             fallback_reason = str(exc)
             candidates, project_type = run_deterministic_extraction(ingested, ambiguities)
+            if "configuration" in fallback_reason.lower() or "missing" in fallback_reason.lower() or "unset" in fallback_reason.lower():
+                provider_state = "configuration_required"
+            elif "unreachable" in fallback_reason.lower() or "failed" in fallback_reason.lower():
+                provider_state = "provider_unavailable"
     else:
         fallback_reason = "Deterministic mode requested by caller (prefer_llm=false)."
         candidates, project_type = run_deterministic_extraction(ingested, ambiguities)
+
+    extracted_at = extracted_at or datetime.now(timezone.utc).isoformat()
 
     # Contradiction & Dependency Detection
     contradictions = detect_contradictions_and_dependencies(ingested)
@@ -560,6 +581,11 @@ async def run_full_pipeline(
             nlp_engine=nlp_engine,
             fallback_reason=fallback_reason,
             processing_ms=elapsed_ms,
+            provider=llm_provider,
+            provider_state=provider_state,  # type: ignore[arg-type]
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            extracted_at=extracted_at,
         ),
         ingested=ingested,
         ambiguity_findings=ambiguities,

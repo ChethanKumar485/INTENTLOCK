@@ -45,7 +45,7 @@ interface EmailProjectReviewPanelProps {
   loading: boolean;
   onConfirmMatch: (
     emailId: string,
-    action: 'assign_existing' | 'create_new',
+    action: 'confirm' | 'reject_match' | 'assign_existing' | 'create_new',
     projectId?: string,
     newProjectName?: string
   ) => Promise<void>;
@@ -330,51 +330,116 @@ export const EmailProjectReviewPanel: React.FC<EmailProjectReviewPanelProps> = (
           </div>
         )}
 
-        {/* Project Match Confirmation Block */}
-        {detail.match_status === 'needs_confirmation' && detail.approval_status === 'pending' && (
-          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-2.5">
-            <div className="flex items-start gap-2">
-              <GitBranch className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-              <div>
-                <h4 className="text-xs font-semibold text-amber-800 dark:text-amber-300">
-                  User Confirmation Required — Ambiguous Project Match
-                </h4>
-                <p className="text-xs text-amber-700 dark:text-amber-200/80 mt-0.5">{detail.match_reason}</p>
+        {/* Hybrid Semantic & Thread Project Match Card */}
+        {(detail.match_status === 'needs_confirmation' || detail.matching_record) && (
+          <div
+            className={`rounded-xl border p-3.5 space-y-2.5 ${
+              detail.match_status === 'needs_confirmation'
+                ? 'border-amber-500/40 bg-amber-500/10'
+                : 'border-cyan-500/30 bg-cyan-500/5'
+            }`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <GitBranch className="w-4 h-4 text-cyan-500 shrink-0 mt-0.5" />
+                <div>
+                  <h4 className="text-xs font-semibold">
+                    {detail.match_status === 'needs_confirmation'
+                      ? 'User Confirmation Required — Hybrid Project Match'
+                      : `Smart Project Matching (${Math.round(detail.match_confidence * 100)}% confidence)`}
+                  </h4>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">{detail.match_reason}</p>
+                </div>
               </div>
+              {detail.matching_record && (
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800">
+                  {detail.matching_record.decision_status}
+                </span>
+              )}
             </div>
-            <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
-              {(candidateObjects.length > 0 ? candidateObjects : projects).length > 0 && (
-                <>
-                  <select
-                    value={selectedCandidateId}
-                    onChange={(e) => setSelectedCandidateId(e.target.value)}
-                    className="flex-1 rounded-lg border border-amber-500/40 bg-white dark:bg-navy-950 px-2.5 py-1.5 text-xs"
-                  >
-                    {(candidateObjects.length > 0 ? candidateObjects : projects).map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.client_email || 'No client email'})
-                      </option>
-                    ))}
-                  </select>
+
+            {detail.matching_record && Object.keys(detail.matching_record.signals || {}).length > 0 && (
+              <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                {Object.entries(detail.matching_record.signals).map(([sig, val]) => (
+                  <span key={sig} className="px-2 py-0.5 rounded bg-white/70 dark:bg-navy-950/80 border border-slate-200 dark:border-slate-800">
+                    {sig}: +{Number(val).toFixed(2)}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {detail.matching_record && detail.matching_record.candidates.length > 0 && (
+              <div className="text-[11px] space-y-1">
+                <div className="font-mono text-[10px] uppercase text-slate-500">Top Candidate Matches:</div>
+                {detail.matching_record.candidates.slice(0, 3).map((cand) => (
+                  <div key={cand.project_id} className="flex flex-wrap justify-between gap-2 text-slate-600 dark:text-slate-300">
+                    <span>
+                      <strong>{cand.project_name}</strong> ({Math.round(cand.score * 100)}%) — {cand.reasons.join('; ')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {detail.approval_status === 'pending' && (
+              <div className="flex flex-wrap gap-2 items-center pt-1">
+                {detail.matching_record?.suggested_project_id && (
                   <button
                     type="button"
-                    disabled={busy || !selectedCandidateId}
-                    onClick={() => runAction(() => onConfirmMatch(detail.id, 'assign_existing', selectedCandidateId))}
-                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white disabled:opacity-50"
+                    disabled={busy}
+                    onClick={() =>
+                      runAction(() =>
+                        onConfirmMatch(detail.id, 'confirm', detail.matching_record?.suggested_project_id || undefined)
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-50"
                   >
-                    Assign to Selected Project
+                    Confirm Match
                   </button>
-                </>
-              )}
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => runAction(() => onConfirmMatch(detail.id, 'create_new', undefined, newProjName))}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-cyan-500/40 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-50"
-              >
-                Create Separate Project
-              </button>
-            </div>
+                )}
+                {detail.match_status !== 'unassigned' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => runAction(() => onConfirmMatch(detail.id, 'reject_match'))}
+                    className="px-2.5 py-1.5 rounded-lg text-xs border border-red-500/40 text-red-600 dark:text-red-300 hover:bg-red-500/10 disabled:opacity-50"
+                  >
+                    Reject Match
+                  </button>
+                )}
+                {(candidateObjects.length > 0 ? candidateObjects : projects).length > 0 && (
+                  <>
+                    <select
+                      value={selectedCandidateId}
+                      onChange={(e) => setSelectedCandidateId(e.target.value)}
+                      className="flex-1 min-w-[160px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-navy-950 px-2.5 py-1.5 text-xs"
+                    >
+                      {(candidateObjects.length > 0 ? candidateObjects : projects).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.client_email || 'No client email'})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={busy || !selectedCandidateId}
+                      onClick={() => runAction(() => onConfirmMatch(detail.id, 'assign_existing', selectedCandidateId))}
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white disabled:opacity-50"
+                    >
+                      Assign Manually
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => runAction(() => onConfirmMatch(detail.id, 'create_new', undefined, newProjName))}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-cyan-500/40 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-50"
+                >
+                  Create Separate Project
+                </button>
+              </div>
+            )}
           </div>
         )}
 

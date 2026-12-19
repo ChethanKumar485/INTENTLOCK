@@ -13,6 +13,7 @@ import httpx
 from app.config import settings
 from app.db.repository import WorkspaceRepository, compute_email_fingerprint
 from app.email.classifier import classify_email
+from app.email.embeddings import get_or_compute_embedding
 from app.email.http_client import EmailAPIError, EmailAuthExpiredError
 from app.email.matcher import match_email_to_project
 from app.email.oauth import refresh_oauth_token
@@ -21,10 +22,11 @@ from app.email.providers import (
     fetch_gmail_messages,
     fetch_outlook_messages,
 )
+from app.email.reconciler import reconcile_reply_with_project
 from app.email.security import decrypt_secret
 from app.pipeline.brief_generator import run_full_pipeline
 from app.pipeline.ingestion import ingest_request
-from app.pipeline.llm_extractor import check_ollama_status
+from app.pipeline.llm_extractor import check_llm_provider_status
 
 _ACCOUNT_LOCKS: Dict[str, asyncio.Lock] = {}
 _BACKGROUND_TASKS: Dict[str, asyncio.Task[Any]] = {}
@@ -250,11 +252,11 @@ async def process_fetched_emails(
     }
     processed_ids: List[str] = []
 
-    # Probe Ollama once per batch so dead/unconfigured inference never adds seconds per email
+    # Probe configured AI engine once per batch so dead/unconfigured inference never adds seconds per email
     effective_prefer_llm = prefer_llm
     if effective_prefer_llm:
-        ollama_probe = await check_ollama_status()
-        if not ollama_probe.get("available"):
+        llm_probe = await check_llm_provider_status()
+        if not llm_probe.get("available"):
             effective_prefer_llm = False
 
     for msg in emails:
@@ -341,9 +343,20 @@ async def process_fetched_emails(
                 email_obj=msg,
                 provider=provider,
             )
+            inf_st = analysis_resp.inference
+            repo.record_ai_inference_log(
+                user_id=user_id,
+                provider=inf_st.provider,
+                model=inf_st.model_name,
+                prompt_tokens=inf_st.prompt_tokens,
+                completion_tokens=inf_st.completion_tokens,
+                latency_ms=inf_st.processing_ms,
+                status=inf_st.provider_state,
+                error_code="" if inf_st.mode != "deterministic_fallback" else (inf_st.fallback_reason or "")[:60],
+            )
             all_alerts = (analysis_dict.get("ingested") or {}).get("injection_alerts", []) + att_alerts
 
-            # Collect keywords across full thread conversation history for semantic project matching
+            # Collect keywords across full thread conversation history + embeddings + RFC headers
             thread_ctx_text = " ".join(
                 f"{tm.subject} {tm.body_text}" for tm in (msg.thread_messages or [])
             )
@@ -358,7 +371,32 @@ async def process_fetched_emails(
                 )
             )
             thread_proj_id = repo.get_thread_project_link(user_id, account_id, msg.provider_thread_id)
+            header_proj_id = repo.get_header_matched_project(
+                user_id,
+                account_id,
+                in_reply_to=msg.in_reply_to,
+                references_header=msg.references_header,
+            )
             existing_projects = repo.list_projects_for_matching(user_id)
+
+            email_emb = await get_or_compute_embedding(
+                repo=repo,
+                user_id=user_id,
+                resource_type="email_candidate",
+                resource_id=msg.provider_message_id,
+                text=f"{msg.subject}\n{body_source[:2500]}",
+            )
+            project_embeddings: Dict[str, List[float]] = {}
+            for proj in existing_projects:
+                proj_text = f"{proj.get('name', '')} {proj.get('project_type', '')} {proj.get('requirements_text', '')[:2500]}"
+                p_emb = await get_or_compute_embedding(
+                    repo=repo,
+                    user_id=user_id,
+                    resource_type="project",
+                    resource_id=proj["id"],
+                    text=proj_text,
+                )
+                project_embeddings[proj["id"]] = p_emb.vector
 
             match_decision = match_email_to_project(
                 classification=cls.category,
@@ -367,11 +405,15 @@ async def process_fetched_emails(
                 body_text=body_source,
                 provider_thread_id=msg.provider_thread_id,
                 thread_matched_project_id=thread_proj_id,
+                header_matched_project_id=header_proj_id,
                 extracted_keywords=extracted_kw,
                 existing_projects=existing_projects,
+                email_embedding=email_emb.vector,
+                project_embeddings=project_embeddings,
             )
 
             conflicts_list: List[Dict[str, Any]] = []
+            matched_proj = None
             if match_decision.matched_project_id:
                 counters["updates_count"] += 1
                 matched_proj = next(
@@ -383,7 +425,7 @@ async def process_fetched_emails(
                         incoming_confirmed=analysis_dict.get("confirmed_requirements") or [],
                     )
             else:
-                if cls.category == "New Project Request" or match_decision.match_status == "unmatched":
+                if cls.category == "New Project Request" or match_decision.match_status in ("unmatched", "unassigned"):
                     counters["new_projects_count"] += 1
                 else:
                     counters["updates_count"] += 1
@@ -402,7 +444,35 @@ async def process_fetched_emails(
                 "committed_count": len(processed_ids),
             }
 
-            repo.commit_processed_email_tx(
+            decision_status_map = {
+                "matched": "auto_confirmed",
+                "needs_confirmation": "pending_confirmation",
+                "unassigned": "unassigned",
+            }
+            match_rec_payload = {
+                "suggested_project_id": match_decision.candidates[0].project_id if match_decision.candidates else match_decision.matched_project_id,
+                "confidence": match_decision.confidence,
+                "explanations": (
+                    match_decision.candidates[0].reasons
+                    if match_decision.candidates
+                    else ([match_decision.reason] if match_decision.reason else [])
+                ),
+                "signals": match_decision.signals,
+                "candidates": [
+                    {
+                        "project_id": c.project_id,
+                        "project_name": c.project_name,
+                        "score": c.score,
+                        "semantic_score": c.signals.get("semantic_similarity", 0.0),
+                        "reasons": c.reasons,
+                        "signals": c.signals,
+                    }
+                    for c in match_decision.candidates
+                ],
+                "decision_status": decision_status_map.get(match_decision.match_status, "unassigned"),
+            }
+
+            committed_email_id = repo.commit_processed_email_tx(
                 user_id=user_id,
                 account_id=account_id,
                 sync_job_id=job_id,
@@ -434,7 +504,33 @@ async def process_fetched_emails(
                 scope_change_report=scope_report,
                 checkpoint=checkpoint,
                 counters=counters,
+                in_reply_to=msg.in_reply_to,
+                references_header=msg.references_header,
+                match_record=match_rec_payload,
             )
+
+            # Automatic Evidence Reconciliation when matched to an existing project
+            if committed_email_id and match_decision.matched_project_id and cls.category in (
+                "Requirement Clarification",
+                "Client Requirements",
+                "Existing Project Update",
+                "Scope Change",
+                "Client Approval",
+                "Deadline Modification",
+                "Client Feedback",
+            ):
+                reconcile_reply_with_project(
+                    repo=repo,
+                    user_id=user_id,
+                    project_id=match_decision.matched_project_id,
+                    synced_email_id=committed_email_id,
+                    reply_text=body_source,
+                    analysis_dict={
+                        "confirmed": analysis_dict.get("confirmed_requirements") or [],
+                        "unclear": analysis_dict.get("unclear_requirements") or [],
+                    },
+                    source_type="email_reconciliation",
+                )
         except Exception as exc:
             counters["failed_items_count"] += 1
             repo.record_failed_email_job(

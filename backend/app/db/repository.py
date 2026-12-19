@@ -10,6 +10,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.db.database import DatabaseManager, DuplicateRecordError, TransactionHandle, get_db
+from app.db.repo_extensions import WorkspaceExtensionsMixin
+from app.db.repo_intelligence import WorkspaceIntelligenceMixin
 from app.email.security import (
     SecretDecryptionError,
     decrypt_secret,
@@ -27,7 +29,7 @@ def _new_id(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex[:12]}"
 
 
-class WorkspaceRepository:
+class WorkspaceRepository(WorkspaceExtensionsMixin, WorkspaceIntelligenceMixin):
     """High-integrity repository enforcing user-level isolation, ACID updates & version history."""
 
     def __init__(self, db: Optional[DatabaseManager] = None) -> None:
@@ -150,11 +152,16 @@ class WorkspaceRepository:
                 )
                 action = "EMAIL_ACCOUNT_CONNECTED"
 
-            # Attach primary_email to user row if unset
-            tx.execute(
-                "UPDATE users SET primary_email = COALESCE(primary_email, ?) WHERE id = ?",
+            # Attach primary_email to user row if unset and not held by another legacy session row
+            existing_primary = tx.fetchone(
+                "SELECT id FROM users WHERE primary_email = ? AND id <> ?",
                 (norm_email, user_id),
             )
+            if not existing_primary:
+                tx.execute(
+                    "UPDATE users SET primary_email = COALESCE(primary_email, ?) WHERE id = ?",
+                    (norm_email, user_id),
+                )
             self._write_audit_tx(
                 tx,
                 user_id=user_id,
@@ -449,6 +456,9 @@ class WorkspaceRepository:
         scope_change_report: Dict[str, Any],
         checkpoint: Dict[str, Any],
         counters: Dict[str, int],
+        in_reply_to: str = "",
+        references_header: str = "",
+        match_record: Optional[Dict[str, Any]] = None,
     ) -> Optional[str]:
         """Atomically persist thread, email, checkpoint, and audit inside one ACID transaction."""
         now = utcnow_iso()
@@ -501,13 +511,13 @@ class WorkspaceRepository:
             try:
                 tx.execute(
                     "INSERT INTO synced_emails (id, user_id, account_id, thread_row_id, provider_thread_id, "
-                    "provider_message_id, internet_message_id, content_sha256, sender_email, sender_name, "
+                    "provider_message_id, internet_message_id, in_reply_to, references_header, content_sha256, sender_email, sender_name, "
                     "recipients_json, subject, sent_at, sanitized_body_enc, classification, "
                     "classification_confidence, classification_evidence_json, classification_rationale, "
                     "needs_manual_review, injection_alerts_json, matched_project_id, candidate_project_ids_json, "
                     "match_confidence, match_reason, match_status, processing_status, approval_status, "
                     "analysis_json, conflicts_json, scope_change_report_json, sync_job_id, processed_at, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         email_id,
                         user_id,
@@ -516,6 +526,8 @@ class WorkspaceRepository:
                         provider_thread_id,
                         provider_message_id,
                         internet_message_id,
+                        "" if is_ignored else in_reply_to,
+                        "" if is_ignored else references_header,
                         content_sha256,
                         stored_sender,
                         "" if is_ignored else sender_name,
@@ -546,6 +558,19 @@ class WorkspaceRepository:
                 )
             except DuplicateRecordError:
                 return None
+
+            if match_record and not is_ignored:
+                self.upsert_project_matching_record_tx(
+                    tx,
+                    user_id=user_id,
+                    synced_email_id=email_id,
+                    suggested_project_id=match_record.get("suggested_project_id"),
+                    confidence=float(match_record.get("confidence", match_confidence)),
+                    explanations=match_record.get("explanations", []),
+                    signals=match_record.get("signals", {}),
+                    candidates=match_record.get("candidates", []),
+                    decision_status=match_record.get("decision_status", "unassigned"),
+                )
 
             # Update checkpoint & running counters in sync_jobs inside the exact same transaction
             tx.execute(
@@ -699,7 +724,8 @@ class WorkspaceRepository:
     def list_projects_for_matching(self, user_id: str) -> List[Dict[str, Any]]:
         with self.db.read() as tx:
             projects = tx.fetchall(
-                "SELECT id, name, client_name, client_email, project_type, status, readiness_score, readiness_band, version, updated_at "
+                "SELECT id, name, client_name, client_email, project_type, status, readiness_score, readiness_band, "
+                "questions_json, active_baseline_label, version, updated_at "
                 "FROM projects WHERE user_id = ? ORDER BY updated_at DESC",
                 (user_id,),
             )
@@ -710,6 +736,7 @@ class WorkspaceRepository:
                     (p["id"], user_id),
                 )
                 p["active_requirements"] = reqs
+                p["questions"] = json.loads(p.pop("questions_json", "[]") or "[]")
                 p["requirements_text"] = " ".join(f"{r['title']} {r['description']} {r['evidence_quote']}" for r in reqs)
         return projects
 
@@ -720,6 +747,8 @@ class WorkspaceRepository:
             "provider_thread_id": row["provider_thread_id"],
             "provider_message_id": row["provider_message_id"],
             "internet_message_id": row.get("internet_message_id", ""),
+            "in_reply_to": row.get("in_reply_to", ""),
+            "references_header": row.get("references_header", ""),
             "sender_email": row["sender_email"],
             "sender_name": row["sender_name"],
             "recipients": json.loads(row.get("recipients_json") or "[]"),
@@ -820,8 +849,22 @@ class WorkspaceRepository:
                 "SELECT * FROM requirement_conflicts WHERE source_email_id = ? AND user_id = ? ORDER BY created_at DESC",
                 (email_id, user_id),
             )
+            match_rec = tx.fetchone(
+                "SELECT * FROM project_matching_records WHERE synced_email_id = ? AND user_id = ?",
+                (email_id, user_id),
+            )
             detail["thread_siblings"] = thread_msgs
             detail["stored_conflicts"] = conflicts
+            if match_rec:
+                detail["matching_record"] = {
+                    "suggested_project_id": match_rec["suggested_project_id"],
+                    "confidence": match_rec["confidence"],
+                    "explanations": json.loads(match_rec.get("explanation_json") or "[]"),
+                    "signals": json.loads(match_rec.get("signals_json") or "{}"),
+                    "candidates": json.loads(match_rec.get("candidates_json") or "[]"),
+                    "decision_status": match_rec["decision_status"],
+                    "reviewed_at": match_rec.get("reviewed_at"),
+                }
         return detail
 
     def resolve_project_match(
@@ -839,33 +882,65 @@ class WorkspaceRepository:
             email_row = tx.fetchone("SELECT * FROM synced_emails WHERE id = ? AND user_id = ?", (email_id, user_id))
             if not email_row:
                 raise ValueError("Email record not found for current user.")
-            if action == "assign_existing":
+            if action == "confirm":
+                chosen_id = project_id or email_row["matched_project_id"]
+                if not chosen_id:
+                    rec = tx.fetchone(
+                        "SELECT suggested_project_id FROM project_matching_records WHERE synced_email_id = ? AND user_id = ?",
+                        (email_id, user_id),
+                    )
+                    chosen_id = rec["suggested_project_id"] if rec else None
+                if not chosen_id:
+                    raise ValueError("No suggested project available to confirm.")
+                proj = tx.fetchone("SELECT id FROM projects WHERE id = ? AND user_id = ?", (chosen_id, user_id))
+                if not proj:
+                    raise ValueError("Suggested project not found for current user.")
+                next_match_status = "matched"
+                next_reason = "Suggested semantic/header match confirmed by user"
+                decision_state = "confirmed"
+            elif action == "reject_match":
+                chosen_id = None
+                next_match_status = "unassigned"
+                next_reason = "Suggested match rejected by user; queued for manual assignment"
+                decision_state = "rejected"
+            elif action == "assign_existing":
                 if not project_id:
                     raise ValueError("project_id is required when assigning to an existing project.")
                 proj = tx.fetchone("SELECT id FROM projects WHERE id = ? AND user_id = ?", (project_id, user_id))
                 if not proj:
                     raise ValueError("Target project not found for current user.")
                 chosen_id = project_id
+                next_match_status = "matched"
+                next_reason = "Assigned manually by user"
+                decision_state = "manually_assigned"
             elif action == "create_new":
                 chosen_id = self._create_project_from_email_tx(tx, user_id, email_row, new_project_name)
+                next_match_status = "matched"
+                next_reason = "Created new project from email"
+                decision_state = "created_new"
             else:
                 raise ValueError("Unsupported match resolution action.")
 
             tx.execute(
-                "UPDATE synced_emails SET matched_project_id = ?, match_status = 'matched', "
-                "match_reason = 'Confirmed manually by user' WHERE id = ? AND user_id = ?",
-                (chosen_id, email_id, user_id),
+                "UPDATE synced_emails SET matched_project_id = ?, match_status = ?, "
+                "match_reason = ? WHERE id = ? AND user_id = ?",
+                (chosen_id, next_match_status, next_reason, email_id, user_id),
             )
             tx.execute(
-                "UPDATE email_threads SET matched_project_id = ?, match_status = 'matched' "
+                "UPDATE email_threads SET matched_project_id = ?, match_status = ? "
                 "WHERE id = ? AND user_id = ?",
-                (chosen_id, email_row["thread_row_id"], user_id),
+                (chosen_id, next_match_status, email_row["thread_row_id"], user_id),
+            )
+            tx.execute(
+                "UPDATE project_matching_records SET decision_status = ?, reviewed_by = ?, reviewed_at = ? "
+                "WHERE synced_email_id = ? AND user_id = ?",
+                (decision_state, user_id, now, email_id, user_id),
             )
             self._write_audit_tx(
                 tx,
                 user_id=user_id,
                 actor=user_id,
-                action="PROJECT_MATCH_CONFIRMED",
+                action="PROJECT_MATCH_REJECTED" if action == "reject_match" else "PROJECT_MATCH_CONFIRMED",
                 resource_type="synced_email",
                 resource_id=email_id,
                 details={"project_id": chosen_id, "action": action},
@@ -1211,6 +1286,20 @@ class WorkspaceRepository:
                 "FROM requirement_versions WHERE project_id = ? AND user_id = ? ORDER BY version_number DESC",
                 (project_id, user_id),
             )
+            brief_versions = tx.fetchall(
+                "SELECT id, version_label, version_number, status, is_immutable, document_sha256, approver_email, approver_name, approved_at_utc, created_at "
+                "FROM brief_versions WHERE project_id = ? AND user_id = ? ORDER BY version_number ASC",
+                (project_id, user_id),
+            )
+            change_requests = tx.fetchall(
+                "SELECT id, title, base_version_label, source_type, lifecycle_status, created_at, updated_at "
+                "FROM scope_change_requests WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC",
+                (project_id, user_id),
+            )
+            readiness_hist = tx.fetchall(
+                "SELECT * FROM readiness_history WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 20",
+                (project_id, user_id),
+            )
         return {
             "id": proj["id"],
             "name": proj["name"],
@@ -1218,6 +1307,8 @@ class WorkspaceRepository:
             "client_email": proj["client_email"],
             "project_type": proj["project_type"],
             "status": proj["status"],
+            "active_baseline_version_id": proj.get("active_baseline_version_id"),
+            "active_baseline_label": proj.get("active_baseline_label", ""),
             "brief": json.loads(proj.get("current_brief_json") or "{}"),
             "deliverables": json.loads(proj.get("deliverables_json") or "[]"),
             "questions": json.loads(proj.get("questions_json") or "[]"),
@@ -1228,6 +1319,9 @@ class WorkspaceRepository:
             "requirements": reqs,
             "conflicts": conflicts,
             "versions": versions,
+            "brief_versions": brief_versions,
+            "change_requests": change_requests,
+            "readiness_history": readiness_hist,
             "created_at": proj["created_at"],
             "updated_at": proj["updated_at"],
         }

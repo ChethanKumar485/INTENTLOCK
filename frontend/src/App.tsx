@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   AlertCircle,
   Bell,
+  BrainCircuit,
   Briefcase,
   CheckCircle2,
   ClipboardList,
@@ -90,6 +91,12 @@ const LandingPage = lazy(() =>
 );
 const SendQuestionsEmailModal = lazy(() =>
   import('./components/SendQuestionsEmailModal').then((m) => ({ default: m.SendQuestionsEmailModal }))
+);
+const ClientPortalPage = lazy(() =>
+  import('./components/ClientPortalPage').then((m) => ({ default: m.ClientPortalPage }))
+);
+const IntelligenceCenterView = lazy(() =>
+  import('./components/IntelligenceCenterView').then((m) => ({ default: m.IntelligenceCenterView }))
 );
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
@@ -207,13 +214,14 @@ export default function App() {
   const [historyItems, setHistoryItems] = useState<SavedWorkspaceItem[]>([]);
 
   const [workspaceMode, setWorkspaceMode] = useState<
-    'landing' | 'analyzer' | 'email' | 'brief' | 'deliverables' | 'questions' | 'scope_shield'
+    'landing' | 'analyzer' | 'email' | 'intelligence' | 'brief' | 'deliverables' | 'questions' | 'scope_shield'
   >(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get('view') === 'email' || q.has('connected') || q.has('oauth_error')) return 'email';
     const view = q.get('view');
     if (
       view === 'analyzer' ||
+      view === 'intelligence' ||
       view === 'brief' ||
       view === 'deliverables' ||
       view === 'questions' ||
@@ -523,6 +531,8 @@ export default function App() {
   const sidebarActiveNav: NavSection =
     workspaceMode === 'email'
       ? 'email'
+      : workspaceMode === 'intelligence'
+      ? 'intelligence'
       : isDedicatedSectionWindow
       ? workspaceMode
       : activeTab === 'brief'
@@ -538,6 +548,7 @@ export default function App() {
   const handleSelectSidebarNav = (nav: NavSection) => {
     if (
       nav === 'email' ||
+      nav === 'intelligence' ||
       nav === 'brief' ||
       nav === 'deliverables' ||
       nav === 'questions' ||
@@ -569,6 +580,22 @@ export default function App() {
 
   const charCount = rawText.length;
   const wordCount = rawText.trim() ? rawText.trim().split(/\s+/).length : 0;
+
+  // Public Scoped Client Sign-Off Portal Route (?portal=<token>) — isolated from internal workspace
+  const portalToken = new URLSearchParams(window.location.search).get('portal');
+  if (portalToken) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-200 text-xs font-mono">
+            Loading Client Sign-Off Portal...
+          </div>
+        }
+      >
+        <ClientPortalPage portalToken={portalToken} />
+      </Suspense>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#f4f5fb] dark:bg-navy-950 text-slate-900 dark:text-slate-100 tech-grid-bg transition-colors">
@@ -644,6 +671,8 @@ export default function App() {
                     <span className="font-semibold text-slate-800 dark:text-slate-200">
                   {workspaceMode === 'email'
                     ? 'Email Sync & Intelligence'
+                    : workspaceMode === 'intelligence'
+                    ? 'Predictive Intelligence Center'
                     : workspaceMode === 'brief'
                     ? 'Project Brief Window'
                     : workspaceMode === 'deliverables'
@@ -657,14 +686,23 @@ export default function App() {
                 <span className="text-slate-300 dark:text-slate-700">•</span>
                 <span
                   className={`font-mono text-[11px] px-2 py-0.5 rounded-full border ${
+                    (analysis?.inference.mode ?? modelStatus?.default_inference_mode) === 'hosted_llm' ||
                     (analysis?.inference.mode ?? modelStatus?.default_inference_mode) === 'ollama'
                       ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                       : 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
                   }`}
                 >
-                  {(analysis?.inference.mode ?? modelStatus?.default_inference_mode) === 'ollama'
-                    ? `Ollama: ${analysis?.inference.model_name ?? modelStatus?.ollama.active_model}`
-                    : 'Deterministic Fallback Mode'}
+                  {(() => {
+                    const pState = analysis?.inference.provider_state ?? modelStatus?.provider_state;
+                    const activeM = analysis?.inference.model_name ?? modelStatus?.active_model ?? modelStatus?.ollama.active_model;
+                    if (pState === 'hosted_ai_active') return `Hosted AI Active: ${activeM}`;
+                    if (pState === 'local_ollama_active' || (analysis?.inference.mode ?? modelStatus?.default_inference_mode) === 'ollama') {
+                      return `Local Ollama Active: ${activeM}`;
+                    }
+                    if (pState === 'provider_unavailable') return 'Provider Unavailable (Fallback Active)';
+                    if (pState === 'configuration_required') return 'Configuration Required (Fallback Active)';
+                    return 'Deterministic Fallback Active';
+                  })()}
                 </span>
               </div>
             </div>
@@ -782,6 +820,14 @@ export default function App() {
             }
           >
             <EmailIntegrationView onOpenInAnalyzer={handleOpenFromEmail} onNotify={showToast} />
+          </Suspense>
+        ) : workspaceMode === 'intelligence' ? (
+          <Suspense
+            fallback={
+              <div className="p-10 text-center text-xs text-slate-500">Loading Predictive Intelligence Center...</div>
+            }
+          >
+            <IntelligenceCenterView initialRawText={rawText} onNotify={showToast} />
           </Suspense>
         ) : isDedicatedSectionWindow ? (
           <Suspense
@@ -1264,6 +1310,16 @@ export default function App() {
                           </div>
                         )}
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setWorkspaceMode('intelligence')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-cyan-500/40 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20"
+                        title="Open this brief inside Predictive Intelligence Center (IntentGraph, ConflictDNA, FailureLens, IntentTwin, Client Portal & ProofChain)"
+                      >
+                        <BrainCircuit className="w-3.5 h-3.5" />
+                        Intelligence Center
+                      </button>
 
                       <button
                         type="button"

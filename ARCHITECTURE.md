@@ -98,4 +98,37 @@ flowchart TB
 ```
 
 ### Database Tables (`backend/app/db/schema.py`)
-`users`, `user_sessions`, `oauth_states`, `email_accounts`, `projects`, `sync_jobs`, `email_threads`, `synced_emails`, `project_requirements`, `requirement_conflicts`, `requirement_versions`, `failed_email_jobs`, `audit_logs` — backed by `sqlite3` locally and `pg8000` PostgreSQL via `DATABASE_URL` in production.
+`users`, `user_sessions`, `oauth_states`, `email_accounts`, `projects`, `sync_jobs`, `email_threads`, `synced_emails`, `project_requirements`, `requirement_conflicts`, `requirement_versions`, `failed_email_jobs`, `audit_logs`, plus `schema_extensions` (`ai_inference_logs`, `email_embeddings`, `project_matching_records`, `webhook_subscriptions`, `webhook_events`, `processing_jobs`, `evidence_reconciliation_records`, `readiness_history`, `client_access_tokens`, `clause_approvals`, `client_portal_responses`, `brief_versions`, `scope_change_requests`, `rate_limit_buckets`) — backed by `sqlite3` locally and `pg8000` PostgreSQL via `DATABASE_URL` in production.
+
+---
+
+## 6. Predictive Intelligence Center Architecture
+
+> **Core Operating Principle:** *"AI proposes. Evidence verifies. Intelligence anticipates. Humans approve. Delivery proves."*
+
+```mermaid
+flowchart TB
+    Verified["Verified Project Brief & Active Requirements<br/>(Stage 4 Gate Untouched)"]
+    Docs["ConflictDNA Uploaded Docs<br/>(.txt, .docx ZIP+XML, .pdf)<br/>+ Emails & Portal Answers"]
+
+    subgraph Intel["Unified Predictive Intelligence Engine (Pure-Python / Vercel Safe)"]
+        IG["IntentGraph<br/>• Domain Patterns + Optional AI<br/>• 3-Color DFS Cycle Detection<br/>• Prerequisite Criticality Rank"]
+        CDNA["ConflictDNA<br/>• Currency (₹/Lakh/Cr, USD, EUR)<br/>• Duration & Date Normalization<br/>• Authority Precedence Hierarchy"]
+        FL["FailureLens<br/>• Deterministic 0-100 Risk Score<br/>• Confidence & Insufficient Inputs<br/>• Evidence-Gated Mitigation"]
+        IT["IntentTwin<br/>• Isolated Twin Snapshot<br/>• Three-Point PERT & CPM DAG<br/>• What-If Scenario Compare"]
+        PC["ProofChain<br/>• Tasks & GWT Criteria<br/>• Tests Default: Not Executed<br/>• 7-Metric Zero-Safe Coverage"]
+    end
+
+    Governance["Scope Change Request Governance<br/>(Draft -> Under Review -> Approved Baseline v1.x)"]
+
+    Verified --> IG & CDNA & FL & IT & PC
+    Docs --> CDNA
+    IG & CDNA --> FL
+    IG --> IT
+    CDNA & IT & PC -->|"Promotes Only as Draft SCR"| Governance
+```
+
+### Pure-Python & Serverless Engineering Decisions
+- **Zero Native Dependency Bloat**: All graph analytics (3-color DFS cycles, BFS chains), PERT `(O+4M+P)/6` + Critical Path Method (forward/backward pass slack), OOXML `.docx` XML parsing, and PDF stream text extraction execute cleanly in Python standard library modules (`zipfile`, `xml.etree.ElementTree`, `zlib`, `re`), avoiding heavy binaries like `networkx` or `PyMuPDF` (`fitz`) on Vercel Functions.
+- **Stage 4 Isolation Preserved**: `backend/app/pipeline/verification_gate.py` remains untouched (`0` lines diff); AI-suggested IntentGraph prerequisites and ConflictDNA discoveries never mutate `Confirmed` requirements or locked `brief_versions`.
+- **IntentTwin Salary Honesty**: Never fabricates hourly developer rates; discloses missing `hourly_rate` explicitly inside `assumptions` and computes financial cost estimates only when user-supplied.

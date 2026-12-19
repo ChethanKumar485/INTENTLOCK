@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   BarChart3,
+  BrainCircuit,
   CheckCircle2,
   CheckSquare,
   Cpu,
@@ -25,6 +26,7 @@ import { ModelStatusResponse } from '../types';
 export type LandingTargetMode =
   | 'analyzer'
   | 'email'
+  | 'intelligence'
   | 'brief'
   | 'deliverables'
   | 'questions'
@@ -180,6 +182,13 @@ const DEDICATED_WINDOWS: Array<{
     badge: 'Gmail OAuth 2.0',
     desc: 'Read-only inbox scanning with AES-256-GCM token encryption, Neon Postgres state, project matching, and thread conflict alerts.',
     icon: <Mail className="w-5 h-5 text-emerald-500" />,
+  },
+  {
+    mode: 'intelligence',
+    title: 'Predictive Intelligence Center',
+    badge: '5-Engine Suite',
+    desc: 'IntentGraph dependencies, ConflictDNA cross-doc checks, FailureLens risk scoring, IntentTwin PERT/CPM simulation, Client Sign-Off Portal & ProofChain.',
+    icon: <BrainCircuit className="w-5 h-5 text-cyan-500" />,
   },
   {
     mode: 'brief',
@@ -647,6 +656,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 >
                   <Mail className="w-4 h-4" />
                   Open Email Sync Dashboard
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onLaunchWorkspace('intelligence')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-indigo-500 hover:bg-indigo-400 text-white transition"
+                >
+                  <BrainCircuit className="w-4 h-4" />
+                  Launch Intelligence Center
                 </button>
                 <button
                   type="button"
